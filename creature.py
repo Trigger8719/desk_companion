@@ -218,11 +218,16 @@ class Creature:
             add("decorate", 0.8, lambda: self._plan_decorate(undecorated[-1]))
         add("idle", 0.4, self._plan_idle)
 
-        score, name, builder, key = max(options, key=lambda o: o[0])
-        self.recent = (self.recent + [name])[-8:]
-        mind.did(key)
-        steps = builder()
-        self.steps = steps or [Step("wait", secs=3, label="dithering")]
+        # Best first; a plan that can't happen right now (no unchopped tree left today...)
+        # falls through to the next, and only what it actually does counts towards its habits.
+        for score, name, builder, key in sorted(options, key=lambda o: -o[0]):
+            steps = builder()
+            if steps:
+                self.recent = (self.recent + [name])[-8:]
+                mind.did(key)
+                self.steps = steps
+                return
+        self.steps = [Step("wait", secs=3, label="dithering")]
 
     # ---------- plans ----------
     def _plan_water(self, dry):
