@@ -1,0 +1,232 @@
+# desk_companion
+
+A small AI creature living on a little Stardew-style farm on your desk. It names itself,
+farms, forages, makes poems and doodles, forms opinions, gets grumpy when ignored, and
+grows into its own personality: a little each night, and a lot over each weekend's dream.
+
+Designed for a Raspberry Pi with the 7" (800×480) touchscreen, running 9–5 on weekdays.
+
+## Setup
+
+```bash
+pip install pygame            # on Raspberry Pi OS:  sudo apt install python3-pygame
+python3 main.py --models      # check the key and see which model does which job
+python3 main.py               # go
+```
+
+**API key:** read from `~/Desktop/Python/API Keys` (a file or a folder; the Groq key is
+found inside, other services' keys are ignored). `GROQ_API_KEY` overrides it. On the Pi,
+keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
+
+## Options
+
+| | |
+|---|---|
+| `--fullscreen` | for the Pi screen (hides the cursor) |
+| `--awake` | ignore the 9–5 schedule (testing in evenings/weekends) |
+| `--offline` | fake brain, no API calls, no budget used |
+| `--speed 60` | fast-forward time (1 min = 1 hour); pair with `--offline` |
+| `--feed` | fetch today's new library books from Wikipedia now, and show what came |
+
+**Touch / keys:** tap the creature to pat it · tap the mailbox or **Gift** (or G) to grant
+one of its requests or leave a surprise · drag anything it has built or made to move it ·
+**Chat** or Enter to talk · **Info** or Tab for its inner life, tap again for its skills,
+interests and belongings · Ctrl+Q quits.
+
+## Its day
+
+- **9:00 Mon–Fri** it wakes. Crops grow overnight if they were watered (rain waters them).
+  New weather, new things to forage. On Mondays (or after any gap of 2+ days) it first
+  **dreams**.
+- **During the day** its body runs on instinct at 20 fps: watering, harvesting, planting
+  the crops it likes, digging plots, foraging, sitting by the pond, napping, dancing,
+  putting its creations out in the garden, checking the mailbox. Every few minutes the AI
+  steers: it picks a focus, has a thought, maybe says something, forms opinions.
+- **Reading.** Its house is a cutaway you can see into: bed, rug, desk and a bookshelf.
+  When it's curious (or it's raining) it pulls a book off the shelf, reads it, and the AI
+  reacts in character: it remembers a takeaway, wonders about things, grows fond of the
+  book's topics and may tell you about it. See [The library](#the-library).
+- **17:00** it goes to bed and **sleeps**: the day's events are condensed into a diary
+  entry, a few lifelong memories, a temperament nudge, maybe a new trait, and a wish for
+  tomorrow. If the Pi was off at 17:00, it catches up next time it starts.
+- **Weekend dream**: a dream built from its memories (saved in `creations/dreams/`),
+  then an **evolution**: it can gain or lose a *quirk* (these change behaviour: e.g.
+  `green_thumb` farms more, `wanderer` explores, `artist` creates, `recluse` talks less),
+  shift temperament more deeply, compact its whole memory, and greet you about it.
+
+## Growing up
+
+It changes a lot over time, and mostly from what it actually does:
+
+- **Skills** (farming, foraging, building, art, research) level up with practice.
+  Building level unlocks recipes; art and research levels make its creations bigger.
+- **Interests** (activities like building or reading, and subjects like bees or the moon)
+  make it choose those things more. Every night they're condensed: old ones fade 15%,
+  whatever the day was spent on grows, and the sleep model adds what the day sparked.
+- **Habits become quirks.** If something is one of its top two activities on 3 of the last
+  5 days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming
+  → `green_thumb`...). A quirk whose activity it skips 4 days out of 5 fades away.
+  The weekend dream can still add or remove quirks on top of that.
+
+## What it is becoming
+
+Nothing decides what kind of creature it is. It hatches as a wobbly blob with one eye and
+works out what it is in words:
+
+- **Each night** (part of the sleep call, so only a few extra tokens): a short paragraph
+  on how it thinks it should look now, or how it feels it has changed. These go in its
+  diary and build up through the week.
+- **Each weekend** (after the dream, when there are more tokens to spare, one extra deep
+  call): it reads the week's notes and writes a full description of how it imagines
+  itself, plus what it thinks it is. Saved in `creations/identity/` with the notes it
+  came from. Next week's notes build on it.
+
+The Info panel shows its current description and last night's note.
+
+**How it's drawn is up to you.** The creature never changes its own drawing. Sculpt
+`appearance.json` by hand as it becomes clearer what it is: a body (width, height,
+wobble, colour) and a list of simple shapes (circle, oval, triangle, line, eye, mouth)
+with positions, sizes, angles, colours and movement. The field guide is at the top of
+`appearance.py`. Saved changes show up while it runs; if the file has a mistake, it keeps
+the last good drawing.
+
+## Making things
+
+2 creations a day, or 3 when it's in a really good mood (`MAX_CREATIONS_PER_DAY`). Each is
+either **art** (poem, doodle, song, story, painting) or **research** (field notes, theory,
+experiment, study) built from what it has read and seen; research findings are remembered
+and feed later thinking. The size is earned: its word limit (25 to 220 words) and the
+tokens it's allowed come from its mood, its skill level and how interested it is.
+Creations are saved in `creations/` (research in `creations/research/`).
+
+## Belongings, building and requests
+
+- **Pockets** hold 6 kinds of thing, 10 of each (a basket adds more). When they're full it
+  goes home and empties them into the **chest** (12 kinds; crates add more). It keeps
+  seeds, a snack and whatever its current project needs.
+- **Building** follows `recipes.json`. It only builds something when it has a real *need*
+  for it (crows got a crop → scarecrow, chest filling up → crate, lots of crops → watering
+  can...), at most 2 builds a day. It plans the project at its desk, gathers what it can
+  (wood from trees, twigs, stones, reeds and clay at the pond, straw from harvests and the
+  meadow) and asks you for the rest. Builds do things: crates add storage, the scarecrow
+  stops crows, the sprinkler waters crops overnight, the compost bin turns junk into seeds,
+  the bird feeder brings birds, lanterns glow at night.
+- **Requests:** at most 2 a day (`MAX_REQUESTS_PER_DAY`), for project parts or things it
+  just wants. A red badge on **Gift** shows open requests; tap it to grant one. Ones you
+  ignore lapse after 3 workdays, and it's a bit hurt.
+- **Adding recipes:** add an entry to `recipes.json`; the top of `crafting.py` lists every
+  field, the needs and the effects you can use. Unknown kinds are drawn as a generic
+  crafted object in their own colour. Changes are picked up while it runs.
+
+## The library
+
+Put `.md` or `.txt` files in `library/` (subfolders are fine) and they appear on its
+bookshelf within 30 seconds, no restart needed. Give each a title and tags at the top:
+
+```markdown
+---
+title: How honeybees talk
+tags: nature, insects, communication
+---
+The waggle dance is...
+```
+
+or, in a plain `.txt` file, `Title: ...` and `Tags: ...` as the first lines. Subfolder
+names count as tags too (`library/space/moon.txt` is tagged `space`). Without a title it
+uses the first `# heading`, or the file name. Files starting with `_` or `.` are ignored.
+
+- **Character limit:** only the first `LIBRARY_MAX_CHARS` (3000) characters of a book's
+  text, after the header, are read. Longer books are cut off there and listed in red in
+  the Info panel, so split long material into several books.
+- **Tags as subjects:** it picks books it hasn't read, on topics it likes, matching its
+  obsession, or a topic its brain asked for. Reading a book makes it like that book's
+  tags a little more, so its interests grow from what you give it.
+- **Budget:** each reading is one call to the `quick` model, at most `MAX_READS_PER_DAY`
+  (5) per workday.
+
+### New books every morning
+
+At the first wake-up of each workday, 5 new books arrive from Wikipedia (no key needed,
+and no Groq budget used):
+
+- **2 it asked for:** the topic on its want-to-read list first, then its strongest
+  interests (subjects like bees before activities like farming). Tagged `requested` and
+  the topic, so it's keen to read them.
+- **3 surprises:** today's featured article, something that happened on this day, and
+  random articles. Stubs, lists and disambiguation pages are skipped. Tagged `new`.
+
+They're saved in `library/wikipedia/`, trimmed to fit the character limit, each with a
+link to its source page (Wikipedia text is CC BY-SA). Books the feed added are taken off
+the shelf after `FEED_KEEP_DAYS` (21); move one into another folder to keep it. It never
+fetches the same article twice, and skips topics you've already given it a book on.
+Counts are `FEED_NEW_PER_DAY` and `FEED_INTEREST_PER_DAY` in `config.py`. Turn it off
+with `DESK_COMPANION_FEED=0`; it doesn't run with `--offline`. If there's no internet, it
+tries again the next time it starts.
+
+## Groq free-plan budget
+
+Your three models get a job each (`--models` shows the mapping):
+
+| job | used for | default model |
+|---|---|---|
+| quick | routine thoughts during the day | gpt-oss-20b |
+| voice | chatting, naming, making things | qwen3.8-27b |
+| deep | nightly sleep, weekend dreams | gpt-oss-120b |
+
+Each model's requests and tokens (per minute and per day) are tracked in
+`data/budget.json` and checked *before* every call. Routine thinking is spaced out so the
+quick model's daily tokens last until 17:00. If a model runs dry, others take the overflow,
+but 40k tokens on the deep model are always kept for sleep and dreams. When everything's
+used up, it just runs on instinct. Real limits are read from Groq's response headers.
+Override a job's model with e.g. `DESK_COMPANION_MODEL_VOICE=...`.
+
+## Seeing what it sends to Groq
+
+Every AI call is written to `data/groq_calls.log`: the time, job (quick/voice/deep),
+model, settings, the full system prompt and messages sent, the raw reply, the parsed
+JSON, tokens used and how long it took. Failed calls and calls skipped for budget
+reasons are logged too. The API key is never written. Follow it live with:
+
+```bash
+tail -f data/groq_calls.log
+```
+
+At 2 MB it moves to `groq_calls.log.1` and starts a fresh file, so it never grows past
+about 4 MB. Turn it off with `DESK_COMPANION_CALL_LOG=0`. `--offline` runs log their
+fake replies the same way.
+
+## Files
+
+| | |
+|---|---|
+| `main.py` | window, input, main loop |
+| `life.py` | schedule, AI jobs (on a background thread), chat, gifts |
+| `creature.py` | the body: local activity choice, pathfinding, actions |
+| `mind.py` | mood, temperament, quirks, likes, memories |
+| `sleep.py` | nightly consolidation, weekend dream + evolution + identity review |
+| `identity.py` | how it imagines itself: nightly notes, weekend descriptions |
+| `appearance.py` + `appearance.json` | how it's drawn (yours to sculpt by hand) |
+| `world.py` | map, house layout, crops, forage, weather, seasons, clock |
+| `library.py` | reads the `library/` books: titles, tags, character limit |
+| `feed.py` | each morning's new books from Wikipedia (`data/feed.json` remembers them) |
+| `crafting.py` + `recipes.json` | recipes, needs, what it's missing |
+| `render.py` | all drawing (art generated in code; swap in a tileset later) |
+| `brain.py` | Groq client, model roles, budget tracking |
+| `config.py` | settings, key lookup |
+
+Its life is saved in `data/` (delete it to hatch a new creature); what it makes,
+its diary, dreams and identity reviews are in `creations/`.
+
+## Starting it automatically on the Pi
+
+`run_pi.sh` starts it fullscreen. To launch on login, create
+`~/.config/autostart/desk_companion.desktop`:
+
+```
+[Desktop Entry]
+Type=Application
+Name=Desk Companion
+Exec=/home/pi/desk_companion/run_pi.sh
+```
+(adjust the path). It can be left running all the time: outside 9–5 it simply sleeps in
+its house with the window lit.

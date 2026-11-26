@@ -1,0 +1,7 @@
+{
+ "_help": "How the creature is drawn. Yours to sculpt by hand as you see what it's becoming (read its descriptions in creations/identity/). Field guide at the top of appearance.py. Saved changes show up while it runs.",
+ "body": {"w": 0.5, "h": 0.5, "wobble": 0.85, "colour": null},
+ "parts": [
+  {"name": "eye", "shape": "eye", "x": 0.45, "y": -0.25, "size": 0.2}
+ ]
+}

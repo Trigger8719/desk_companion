@@ -1,0 +1,14 @@
+Title: Telling the time
+Tags: history, time, inventions, science
+
+For most of history, people told the time by the Sun. A sundial's shadow moves round as the Sun crosses the sky. It's no use at night or on cloudy days.
+
+Water clocks dripped water from one pot into another at a steady rate, with marks showing the hours. Candles marked with rings burned down an hour at a time.
+
+Mechanical clocks appeared in Europe around 1300, often in church towers, with no faces at first, just bells. They were not very accurate.
+
+In 1656, Christiaan Huygens built the first pendulum clock. A pendulum of a given length always takes the same time to swing, so clocks suddenly became accurate to within about a minute a day.
+
+Being able to keep exact time at sea let sailors work out how far east or west they were. John Harrison spent decades building sea clocks that kept time on rolling ships; his fourth, finished in 1759, was accurate enough to do it.
+
+Today's atomic clocks are so accurate they would lose less than a second in millions of years.

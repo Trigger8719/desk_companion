@@ -1,0 +1,90 @@
+[
+  {
+    "name": "crate",
+    "desc": "a sturdy wooden crate for the house",
+    "need": "storage",
+    "materials": {"wood": 4, "stone": 1},
+    "skill": 0, "max": 2, "place": "house", "secs": 20,
+    "effect": "storage", "amount": 8
+  },
+  {
+    "name": "stool",
+    "desc": "a little stool by the pond",
+    "need": "somewhere to sit",
+    "materials": {"wood": 2, "twig": 2},
+    "skill": 0, "max": 1, "place": "pond", "secs": 12,
+    "effect": "seat"
+  },
+  {
+    "name": "scarecrow",
+    "desc": "keeps the crows off the crops",
+    "need": "crows",
+    "materials": {"wood": 3, "straw": 3},
+    "skill": 0, "max": 1, "place": "farm", "secs": 20,
+    "effect": "scarecrow"
+  },
+  {
+    "name": "basket",
+    "desc": "a woven basket, room for more things",
+    "need": "full pockets",
+    "materials": {"reed": 4, "straw": 2},
+    "skill": 1, "max": 1, "place": "tool", "secs": 18,
+    "effect": "pockets", "amount": 3
+  },
+  {
+    "name": "watering can",
+    "desc": "waters crops twice as fast",
+    "need": "thirsty crops",
+    "materials": {"clay": 3, "twig": 1},
+    "skill": 1, "max": 1, "place": "tool", "secs": 15,
+    "effect": "watering_can"
+  },
+  {
+    "name": "compost bin",
+    "desc": "turns odds and ends into seeds overnight",
+    "need": "too much stuff",
+    "materials": {"wood": 3, "twig": 2},
+    "skill": 1, "max": 1, "place": "garden", "secs": 18,
+    "effect": "compost"
+  },
+  {
+    "name": "bird feeder",
+    "desc": "birds come to visit",
+    "need": "company",
+    "materials": {"wood": 2, "string": 1, "hazelnut": 1},
+    "skill": 1, "max": 1, "place": "garden", "secs": 15,
+    "effect": "bird_feeder"
+  },
+  {
+    "name": "lantern",
+    "desc": "a warm light for dark evenings",
+    "need": "dark evenings",
+    "materials": {"glass jar": 1, "wood": 1},
+    "skill": 1, "max": 2, "place": "garden", "secs": 10,
+    "effect": "lantern"
+  },
+  {
+    "name": "wind chime",
+    "desc": "tinkles in the breeze",
+    "need": "beauty",
+    "materials": {"twig": 2, "string": 1, "shiny pebble": 2},
+    "skill": 2, "max": 1, "place": "garden", "secs": 15,
+    "effect": "beauty"
+  },
+  {
+    "name": "sprinkler",
+    "desc": "waters the crops around it every morning",
+    "need": "thirsty crops",
+    "materials": {"clay": 2, "stone": 2, "copper pipe": 1},
+    "skill": 3, "max": 2, "place": "farm", "secs": 25,
+    "effect": "sprinkler"
+  },
+  {
+    "name": "stone sculpture",
+    "desc": "a sculpture of whatever it's obsessed with",
+    "need": "beauty",
+    "materials": {"stone": 5, "clay": 2},
+    "skill": 3, "max": 2, "place": "garden", "secs": 30,
+    "effect": "beauty"
+  }
+]

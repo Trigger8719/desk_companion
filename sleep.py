@@ -1,0 +1,376 @@
+"""Sleep and dreams: where memories are condensed and the personality evolves.
+
+* Every workday evening: NIGHTLY consolidation (one call to the deep model).
+  The day's raw events become a diary entry, a few core memories, a small
+  temperament nudge, maybe a new trait, a rewritten self-story and a wish.
+  The same call asks it how it now thinks it should look, or how it feels it has
+  changed: a short note (see identity.py).
+* After a weekend (or any gap of 2+ days): WEEKEND DREAM (three deep calls).
+  First it dreams from its memories and personality, then it EVOLVES from the
+  dream: quirks can be gained or lost (these change its behaviour), a bigger
+  temperament shift, its whole memory is compacted, and it greets you about it.
+  Last, the WEEKEND IDENTITY REVIEW turns the week's nightly notes into a full
+  description of what it imagines itself to be, saved in creations/identity/.
+"""
+
+import json
+from datetime import datetime
+
+import config
+import identity
+from mind import ACTIVITY_INTEREST, HABIT_QUIRKS, MOOD_KEYS, QUIRKS, MAX_QUIRKS, clamp
+
+NIGHTLY = """NIGHTLY SLEEP. You are a small creature asleep in your house after a day on your farm.
+Your mind is sorting out the day. Here is who you are and what happened.
+
+{self}
+
+Everything that happened today:
+{today}
+
+Conversation with Aaron today:
+{chat}
+
+What you spent today doing (times): {stats}
+Your interests (0-1): {interests}
+
+Your current long-term memories, numbered:
+{core}
+
+WHAT YOU ARE BECOMING. Nobody decided what kind of creature you are or what you look like.
+How you imagine yourself: {form}
+Your notes on it so far this week:
+{notes}
+
+Respond with ONLY a JSON object:
+  "diary": a short diary entry about today in your own voice (2-5 sentences)
+  "core_memories": 0-3 NEW memories worth keeping for life (short sentences). Only truly
+                   meaningful things: firsts, strong feelings, things Aaron told you.
+  "drop_memories": list of numbers of old memories that no longer matter (may be empty)
+  "temperament_nudge": how today changes who you are, each value between -0.08 and 0.08,
+                   keys from {keys}
+  "add_trait": a short new trait you've grown (e.g. "suspicious of carrots") or null
+  "remove_trait": an existing trait you've grown out of, or null
+  "interests": {{"topic": change}} for up to 5 topics, each change between -0.3 and 0.3.
+               Grow what today fed, let go of what it didn't, add new topics today sparked.
+               Topics can be activities (farming, building, art, research, reading, exploring)
+               or subjects (bees, the moon, pumpkins...).
+  "self_story": who you are now, 2-3 sentences in first person
+  "tomorrow_wish": something small you want to do tomorrow
+  "appearance": a short paragraph (at most 60 words), first person: how you think you should
+                look now, or how you feel your body has changed today. It's fine if it's only a
+                small thing, or nothing at all."""
+
+DREAM = """WEEKEND DREAM. It is the weekend and you, a small farm creature, are in a long deep sleep.
+You dream for days. Dreams remix your memories, likes, fears and obsessions into something
+strange and meaningful.
+
+{self}
+
+Your diary from recent days:
+{diaries}
+
+Respond with ONLY a JSON object:
+  "title": the dream's title
+  "dream": the dream itself, vivid and odd, 80-180 words, first person, past tense
+  "feeling": one word for how the dream left you"""
+
+EVOLVE = """EVOLVE. You have woken from a long weekend dream and are changed by it.
+
+{self}
+
+The dream ("{title}", it left you feeling {feeling}):
+{dream}
+
+Quirks you could gain (each changes how you behave): {menu}
+Your current quirks: {quirks} (max {maxq})
+
+All your long-term memories:
+{core}
+
+Respond with ONLY a JSON object:
+  "add_quirk": one quirk name from the list, or null
+  "remove_quirk": one of your current quirks to lose, or null
+  "add_trait": a new trait from the dream, or null
+  "remove_trait": an old trait that faded, or null
+  "new_obsession": something you're now fixated on, or null
+  "temperament_nudge": a deeper shift in who you are, values -0.15 to 0.15, keys from {keys}
+  "core_memories": your long-term memories rewritten and condensed into at most {maxm}
+                   short sentences (merge similar ones, keep what defines you, add the dream
+                   if it mattered)
+  "self_story": who you are now, 2-4 sentences in first person
+  "monday_greeting": what you say to Aaron when he arrives on Monday (1-2 sentences)"""
+
+REVIEW = """WEEKEND IDENTITY REVIEW. The dream is over, and there is time to think properly.
+Nobody chose your species or your shape: you're allowed to be something that doesn't exist,
+to change your mind, or to stay uncertain.
+
+{self}
+
+How you imagined yourself last weekend: {description}
+
+Each night this week you wrote how you thought you should look, or how you'd changed:
+{notes}
+
+This weekend's dream ("{title}"): {dream}
+What the dream changed: {changes}. Who you are now: {story}
+
+Respond with ONLY a JSON object:
+  "review": 2-3 sentences, first person: how your sense of your body moved this week, and where it's going
+  "kind": what you think you are now, a few words (invented, uncertain or "still not sure" is fine)
+  "description": a full description of how you imagine yourself to look now, 80-200 words, first
+                 person. Shape, size, colours, textures, any parts you have (or feel growing), how
+                 you move. Build on last weekend's and this week's notes; keep what's still true."""
+
+
+def _num(v, lim):
+    try:
+        return max(-lim, min(lim, float(v)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _save_text(sub, name, text):
+    folder = config.CREATIONS_DIR / sub
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+def nightly_job(mind, day_iso):
+    """Prepared on the main thread (snapshot of the mind). Returns (worker_fn, apply_fn)."""
+    s = mind.s
+    today = "\n".join(f"- {datetime.fromtimestamp(e['t']):%H:%M} {e['text']}" for e in s["today"]) or "- a quiet day"
+    chat = "\n".join(f"{'Aaron' if c['role'] == 'user' else 'Me'}: {c['content']}" for c in s["chat"][-8:]) or "(none)"
+    core = "\n".join(f"{i}. {m['text']}" for i, m in enumerate(s["core_memories"])) or "(none yet)"
+    stats = dict(s["stats"]["today"])
+    stats_txt = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda kv: -kv[1])) or "nothing much"
+    interests = ", ".join(f"{k} {v:.2f}" for k, v in sorted(s["interests"].items(), key=lambda kv: -kv[1])) or "none yet"
+    form = identity.form(s)
+    prompt = NIGHTLY.format(self=mind.describe(include_today=0), today=today[-5000:], chat=chat[-2000:],
+                            core=core, keys=", ".join(k for k in MOOD_KEYS if k != "energy"),
+                            stats=stats_txt, interests=interests, form=form["description"],
+                            notes=identity.week_notes(form))
+
+    def work(brain):
+        return brain.think("deep", prompt, [{"role": "user", "content": "Sleep now, and sort out your day."}])
+
+    def apply(d):
+        diary = str(d.get("diary") or "I slept.").strip()
+        drops = {int(i) for i in (d.get("drop_memories") or []) if str(i).isdigit()}
+        s["core_memories"] = [m for i, m in enumerate(s["core_memories"]) if i not in drops]
+        for text in (d.get("core_memories") or [])[:3]:
+            if isinstance(text, str) and text.strip():
+                s["core_memories"].append({"text": text.strip()[:200], "day": day_iso})
+        s["core_memories"] = s["core_memories"][-config.MAX_CORE_MEMORIES:]
+        _apply_temperament(s, d.get("temperament_nudge"), 0.08)
+        _apply_traits(s, d)
+        if isinstance(d.get("self_story"), str) and d["self_story"].strip():
+            s["self_story"] = d["self_story"].strip()[:500]
+        if isinstance(d.get("tomorrow_wish"), str):
+            s["tomorrow_wish"] = d["tomorrow_wish"].strip()[:120]
+        s["diary"] = (s["diary"] + [{"day": day_iso, "text": diary}])[-10:]
+        changes = _evolve_interests(mind, stats, d.get("interests"))
+        changes += _habit_quirks(mind, day_iso, stats)
+        look = identity.add_note(form, d.get("appearance"), day_iso)
+        if changes:
+            mind.journal("grew", "; ".join(changes))
+        for bucket in ("likes", "dislikes"):       # unrepeated opinions fade overnight
+            for k in list(s[bucket]):
+                s[bucket][k] = round(s[bucket][k] * 0.96, 3)
+                if s[bucket][k] < 0.05:
+                    del s[bucket][k]
+        _save_text("diary", f"{day_iso}.txt", f"{s['name']}'s diary, {day_iso}\n\n{diary}\n\n"
+                   f"Wish for tomorrow: {s['tomorrow_wish']}\n"
+                   + (f"\nHow I think I should look: {look}\n" if look else ""))
+        s["today"], s["chat"] = [], s["chat"][-4:]
+        s["stats"]["today"] = {}
+        s["last_sleep_day"] = day_iso
+        mind.journal("slept", diary)
+        return diary + ("\n\nOvernight: " + "; ".join(changes) if changes else "")
+
+    return work, apply
+
+
+def dream_job(mind, day_iso):
+    s = mind.s
+    diaries = "\n".join(f"{d['day']}: {d['text']}" for d in s["diary"][-5:]) or "(no diary yet)"
+    core = "\n".join(f"- {m['text']}" for m in s["core_memories"]) or "(none yet)"
+    me = mind.describe(include_today=0)
+    keys = ", ".join(k for k in MOOD_KEYS if k != "energy")
+    menu = "; ".join(f"{q} ({desc})" for q, (desc, _) in QUIRKS.items() if q not in s["quirks"])
+    form = identity.form(s)
+    notes = identity.week_notes(form)
+
+    def work(brain):
+        dream = brain.think("deep", DREAM.format(self=me, diaries=diaries),
+                            [{"role": "user", "content": "Dream."}])
+        evolve = brain.think("deep", EVOLVE.format(
+            self=me, title=dream.get("title", "untitled"), feeling=dream.get("feeling", "strange"),
+            dream=dream.get("dream", ""), menu=menu, quirks=", ".join(s["quirks"]) or "none",
+            maxq=MAX_QUIRKS, core=core, keys=keys, maxm=config.MAX_CORE_MEMORIES - 6),
+            [{"role": "user", "content": "Wake up changed."}])
+        try:     # the review is a bonus: losing it shouldn't lose the dream
+            review = brain.think("deep", REVIEW.format(
+                self=me, description=form["description"], notes=notes, title=dream.get("title", "untitled"),
+                dream=str(dream.get("dream", ""))[:900], story=evolve.get("self_story") or s["self_story"],
+                changes=_evolve_summary(evolve)),
+                [{"role": "user", "content": "Look back over the week and decide what you're becoming."}])
+        except Exception as e:      # noqa: BLE001 (budget, network, bad JSON)
+            review = {"_error": str(e)}
+        return {"dream": dream, "evolve": evolve, "review": review}
+
+    def apply(r):
+        dream, ev = r["dream"], r["evolve"]
+        title = str(dream.get("title") or "A dream")[:80]
+        text = str(dream.get("dream") or "").strip()
+        _save_text("dreams", f"{day_iso}.txt", f"{title}\n({s['name']}, dreamt before {day_iso})\n\n{text}\n\n"
+                   f"It left me feeling {dream.get('feeling', 'strange')}.\n")
+        s["dreams"] = (s["dreams"] + [{"day": day_iso, "title": title}])[-20:]
+        changes = []
+        add, rem = ev.get("add_quirk"), ev.get("remove_quirk")
+        if rem in s["quirks"]:
+            s["quirks"].remove(rem)
+            changes.append(f"lost quirk {rem}")
+        if add in QUIRKS and add not in s["quirks"]:
+            if len(s["quirks"]) >= MAX_QUIRKS:
+                changes.append(f"lost quirk {s['quirks'].pop(0)}")
+            s["quirks"].append(add)
+            changes.append(f"gained quirk {add}")
+        _apply_traits(s, ev)
+        _apply_temperament(s, ev.get("temperament_nudge"), 0.15)
+        if isinstance(ev.get("new_obsession"), str) and ev["new_obsession"].strip():
+            s["obsession"] = ev["new_obsession"].strip()[:60]
+        mems = [m for m in (ev.get("core_memories") or []) if isinstance(m, str) and m.strip()]
+        if mems:   # the condensed rewrite replaces the old list
+            s["core_memories"] = [{"text": m.strip()[:200], "day": day_iso} for m in mems][:config.MAX_CORE_MEMORIES]
+        if isinstance(ev.get("self_story"), str) and ev["self_story"].strip():
+            s["self_story"] = ev["self_story"].strip()[:600]
+        s["greeting"] = str(ev.get("monday_greeting") or "").strip()[:200] or None
+        changes += _apply_review(mind, r.get("review") or {}, day_iso)
+        mind.journal("dreamt", f"{title} -> {', '.join(changes) or 'subtle changes'}")
+        return title, changes
+
+    return work, apply
+
+
+def _evolve_summary(ev):
+    bits = [f"{k.replace('_', ' ')}: {ev[k]}" for k in ("add_quirk", "remove_quirk", "add_trait", "remove_trait",
+                                                        "new_obsession") if ev.get(k)]
+    return "; ".join(bits) or "nothing big"
+
+
+def _apply_review(mind, rv, day_iso):
+    """The weekend description of itself, saved as a page of its own for sculpting from."""
+    s = mind.s
+    if not rv or rv.get("_error"):
+        if rv.get("_error"):
+            mind.journal("review skipped", rv["_error"][:200])
+        return []
+    entry = identity.weekend(identity.form(s), rv, day_iso)
+    if not entry:
+        return []
+    notes = "\n".join(f"  {n['day']}: {n['text']}" for n in entry["notes"]) or "  (none)"
+    _save_text("identity", f"{day_iso}.txt",
+               f"{s['name']}'s weekend review, before {day_iso}\n\n{entry['review']}\n\n"
+               f"What I think I am: {entry['kind'] or 'not sure yet'}\n\n"
+               f"How I imagine myself:\n{entry['description']}\n\n"
+               f"This week's nightly notes:\n{notes}\n")
+    mind.journal("identity", f"{entry['kind'] or '?'}: {entry['review'][:200]}")
+    return ["described itself anew"] + ([f"thinks it's {entry['kind']}"] if entry["kind"] else [])
+
+
+def naming_job(mind):
+    prompt = ("NAME YOURSELF. You are a small creature who has just hatched on a little farm that "
+              "lives on Aaron's desk. You're a soft, wobbly blob with one eye and you don't know what kind of "
+              "creature you are yet: that's for you to find out. Choose your own name: short, odd and yours. "
+              'Respond with ONLY JSON: {"name": "...", "colour": "a colour you feel like", '
+              '"first_thought": "one sentence"}')
+
+    def work(brain):
+        return brain.think("voice", prompt, [{"role": "user", "content": "Hatch."}])
+
+    def apply(d):
+        name = str(d.get("name") or "Blip").strip()[:16]
+        mind.s["name"] = name
+        mind.s["colour"] = str(d.get("colour") or "")[:20].lower() or None
+        mind.s["core_memories"].append({"text": f"I hatched on the farm and named myself {name}", "day": None})
+        mind.journal("born", f"named itself {name}")
+        return d.get("first_thought") or "Hello?"
+
+    return work, apply
+
+
+def _apply_temperament(s, nudge, lim):
+    if isinstance(nudge, dict):
+        for k, v in nudge.items():
+            if k in MOOD_KEYS and k != "energy":
+                s["temperament"][k] = round(clamp(s["temperament"][k] + _num(v, lim)), 4)
+
+
+def _apply_traits(s, d):
+    rem = d.get("remove_trait")
+    if isinstance(rem, str) and rem in s["traits"]:
+        s["traits"].remove(rem)
+    add = d.get("add_trait")
+    if isinstance(add, str) and add.strip() and add.lower() not in ("null", "none"):
+        s["traits"] = (s["traits"] + [add.strip()[:60]])[-10:]
+
+
+def _evolve_interests(mind, stats, ai_changes):
+    """Interests are condensed every night: old ones fade, what the day was spent on grows,
+    and the deep model adds what the day sparked. They steer what it chooses to do."""
+    s = mind.s
+    before = {k for k, v in s["interests"].items() if v >= 0.25}
+    for k in list(s["interests"]):
+        mind.add_interest(k, -s["interests"][k] * 0.15)          # fade
+    total = sum(v for k, v in stats.items() if k in ACTIVITY_INTEREST) or 1
+    for act, n in stats.items():
+        topic = ACTIVITY_INTEREST.get(act)
+        if topic:
+            mind.add_interest(topic, 0.3 * n / total)
+    if isinstance(ai_changes, dict):
+        for topic, v in list(ai_changes.items())[:5]:
+            mind.add_interest(str(topic), _num(v, 0.3))
+    after = {k for k, v in s["interests"].items() if v >= 0.25}
+    out = [f"now into {k}" for k in sorted(after - before)] + [f"lost interest in {k}" for k in sorted(before - after)]
+    return out
+
+
+def _habit_quirks(mind, day_iso, stats):
+    """Habits become quirks: an activity among its top two on 3 of the last 5 days earns
+    the matching quirk; a quirk whose activity it hasn't done for 4 of 5 days fades."""
+    s = mind.s
+    s["history"] = (s["history"] + [{"day": day_iso, "stats": stats}])[-7:]
+    recent = s["history"][-5:]
+    changes = []
+    tops = []
+    family = {"gather": "build", "plan": "build", "stash": "home", "decorate": "create"}
+    for h in recent:
+        grouped = {}
+        for k, v in h["stats"].items():
+            grouped[family.get(k, k)] = grouped.get(family.get(k, k), 0) + v
+        acts = sorted(((v, k) for k, v in grouped.items() if v >= 2), reverse=True)[:2]
+        tops.append({k for _, k in acts})
+    totals = {}
+    for h in recent:
+        for k, v in h["stats"].items():
+            totals[family.get(k, k)] = totals.get(family.get(k, k), 0) + v
+    earned = [(sum(act in t for t in tops), totals.get(act, 0), act) for act, q in HABIT_QUIRKS.items()
+              if q not in s["quirks"]]
+    earned = [e for e in earned if e[0] >= 3]
+    if earned:                                        # the strongest habit wins
+        quirk = HABIT_QUIRKS[max(earned)[2]]
+        if len(s["quirks"]) >= MAX_QUIRKS:
+            changes.append(f"lost quirk {s['quirks'].pop(0)}")
+        s["quirks"].append(quirk)
+        changes.append(f"gained quirk {quirk}")
+        mind.event(f"I've become a real {quirk.replace('_', ' ')}")
+    if len(recent) >= 5:
+        for quirk in list(s["quirks"]):
+            act = next((a for a, q in HABIT_QUIRKS.items() if q == quirk), None)
+            if act and sum(1 for h in recent if not h["stats"].get(act)) >= 4:
+                s["quirks"].remove(quirk)
+                changes.append(f"lost quirk {quirk}")
+                break
+    return changes

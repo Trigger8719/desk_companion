@@ -1,0 +1,180 @@
+"""Run the desk companion.
+
+    python3 main.py                 normal: lives 9-5 on weekdays, sleeps and dreams otherwise
+    python3 main.py --awake         ignore the schedule (stay up, for testing evenings/weekends)
+    python3 main.py --offline       fake brain, no API calls
+    python3 main.py --speed 60      fast-forward time (1 real minute = 1 hour); best with --offline
+    python3 main.py --fullscreen    for the Pi's 7" screen (or DESK_COMPANION_FULLSCREEN=1)
+    python3 main.py --models        show which Groq models your key has and how they're used
+    python3 main.py --feed          fetch today's new books from Wikipedia now (see feed.py)
+
+Controls: tap the creature to pat it, tap the mailbox (or Gift) to leave a present or
+grant one of its requests, drag things it has built or made to move them, Chat / Enter
+to talk, Info / Tab for its inner life (tap again for its things), Esc to close, Ctrl+Q to quit.
+"""
+
+import argparse
+import os
+import sys
+
+import config
+from brain import BrainError, GroqBrain, OfflineBrain
+from world import Clock
+
+
+def build_brain(args):
+    if args.offline:
+        return OfflineBrain()
+    key = config.find_api_key()
+    if not key:
+        print("No Groq API key found. Looked in:\n"
+              "  the GROQ_API_KEY environment variable\n"
+              f"  {config.KEY_LOCATION}\n"
+              "  ~/.config/desk_companion/groq_key\n"
+              "Tip: in 'API Keys', put it in a file with 'groq' in the name, or label it GROQ_API_KEY=gsk_...\n"
+              "(or run with --offline to test without one)")
+        sys.exit(1)
+    return GroqBrain(key)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="A little AI creature living on a farm on your desk.")
+    ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--awake", action="store_true", help="ignore the 9-5 schedule")
+    ap.add_argument("--speed", type=float, default=1.0, help="time multiplier for testing")
+    ap.add_argument("--fullscreen", action="store_true")
+    ap.add_argument("--models", action="store_true")
+    ap.add_argument("--feed", action="store_true", help="fetch today's new library books now")
+    ap.add_argument("--frames", type=int, default=0, help=argparse.SUPPRESS)  # headless testing
+    args = ap.parse_args()
+
+    if args.feed:
+        import json
+        import feed
+        try:
+            state = json.loads(config.STATE_FILE.read_text())
+        except (OSError, ValueError):
+            state = {}
+        print("Asking for: " + (", ".join(feed.interest_topics(state, config.FEED_INTEREST_PER_DAY)) or "nothing yet"))
+        for b in feed.deliver(state):
+            print(f"  {b['why']:>11}: {b['title']}" + (f"  ({b['topic']})" if b["topic"] else ""))
+        print(f"Saved in {config.FEED_DIR}")
+        return
+
+    brain = build_brain(args)
+    try:
+        roles = brain.setup()
+    except BrainError as e:
+        print(f"Problem talking to Groq: {e}")
+        sys.exit(1)
+    if args.models:
+        print("Models this key can use:\n  " + "\n  ".join(brain.list_models()))
+        print(f"\nJobs: {roles}")
+        print("(quick = routine thoughts, voice = chatting and making things, deep = sleep and dreams)")
+        return
+    print(f"Brain: {roles}")
+
+    try:
+        import pygame                 # imported late so --models works without pygame
+    except ImportError:
+        print("pygame isn't installed. Run:  pip install pygame\n"
+              "(on Raspberry Pi OS:  sudo apt install python3-pygame)")
+        sys.exit(1)
+    from life import Life
+    from render import Renderer
+
+    pygame.init()
+    flags = pygame.FULLSCREEN if (args.fullscreen or config.FULLSCREEN) else 0
+    screen = pygame.display.set_mode((config.SCREEN_W, config.SCREEN_H), flags)
+    pygame.display.set_caption("desk companion")
+    if flags:
+        pygame.mouse.set_visible(False)   # touchscreen: no cursor needed
+    clock_fps = pygame.time.Clock()
+
+    life = Life(brain, Clock(speed=args.speed), always_awake=args.awake)
+    view = Renderer(screen)
+    pygame.key.set_repeat(400, 40)
+
+    running, frame = True, 0
+    while running:
+        dt = clock_fps.tick(config.FPS) / 1000
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT:
+                running = False
+            elif ev.type == pygame.KEYDOWN:
+                ctrl = ev.mod & pygame.KMOD_CTRL
+                if ctrl and ev.key == pygame.K_q:
+                    running = False
+                elif view.typing is not None:           # typing a chat message
+                    if ev.key == pygame.K_RETURN:
+                        if view.typing.strip():
+                            life.chat(view.typing.strip())
+                        view.typing = None
+                    elif ev.key == pygame.K_ESCAPE:
+                        view.typing = None
+                    elif ev.key == pygame.K_BACKSPACE:
+                        view.typing = view.typing[:-1]
+                    elif ev.unicode and ev.unicode.isprintable() and len(view.typing) < 200:
+                        view.typing += ev.unicode
+                elif ev.key == pygame.K_RETURN:
+                    view.typing = ""
+                    view.panel = 0
+                elif ev.key in (pygame.K_TAB, pygame.K_i):
+                    view.panel = (view.panel + 1) % 3
+                elif ev.key == pygame.K_ESCAPE:
+                    view.panel = 0
+                    view.gift_menu = False
+                elif ev.key == pygame.K_g:
+                    view.gift_menu = not view.gift_menu
+                elif ev.key == pygame.K_F11:
+                    pygame.display.toggle_fullscreen()
+            elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:   # also touch taps
+                pos = ev.pos
+                b = view.buttons
+                hit = lambda k: b.get(k) and b[k].collidepoint(pos)
+                if view.gift_menu:
+                    reqs = life.mind.open_requests()
+                    for i, r in enumerate(reqs[:4]):
+                        if hit(f"give:{i}"):
+                            life.gift(r["item"], r["qty"])
+                    if hit("surprise"):
+                        life.gift()
+                    view.gift_menu = False
+                elif hit("chat"):
+                    view.typing = "" if view.typing is None else None
+                    view.panel = 0
+                elif hit("gift"):
+                    view.gift_menu, view.panel = True, 0
+                elif hit("info"):
+                    view.panel = 0 if view.panel else 1
+                elif view.panel:
+                    view.panel = (view.panel + 1) % 3
+                elif view.creature_hit(life, pos):
+                    life.pat()
+                elif view.mailbox_hit(pos):
+                    view.gift_menu = True
+                elif view.thing_at(life, pos):
+                    view.dragging, view.drag_pos = view.thing_at(life, pos), pos
+            elif ev.type == pygame.MOUSEMOTION and view.dragging:
+                view.drag_pos = ev.pos
+            elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and view.dragging:
+                thing, view.dragging = view.dragging, None
+                tx, ty = ev.pos[0] // config.TILE, ev.pos[1] // config.TILE
+                if (tx, ty) != (thing["x"], thing["y"]):
+                    if life.world.move_thing(thing, tx, ty):
+                        life.mind.event(f"Aaron moved my {thing.get('kind')}")
+                    else:
+                        life.notice("It can't go there.", 3)
+        life.update(dt)
+        view.draw(life)
+        pygame.display.flip()
+        frame += 1
+        if args.frames and frame >= args.frames:
+            running = False
+
+    life.save()
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()

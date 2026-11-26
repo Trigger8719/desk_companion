@@ -1,0 +1,165 @@
+"""Building things from recipes, only when the creature actually needs them.
+
+Recipes live in recipes.json (edit or add to it; it's re-read when it changes).
+Each recipe:
+
+    name       what it's called
+    desc       a few words about it
+    need       which NEED it answers (see NEEDS below); it's only built when that need is real
+    materials  {"item": count}  taken from its pockets and chest. Things in world.GATHERABLE
+               (wood, twig, stone, reed, clay, straw) it finds itself; anything else it has
+               to ask Aaron for (max 2 requests a day)
+    skill      building level needed (levels come from practice)
+    max        how many of it can exist at once
+    place      "house", "garden", "farm", "pond", or "tool" (carried, not placed)
+    secs       how long building takes
+    effect     what it does: storage (+amount chest slots), pockets (+amount pocket slots),
+               watering_can, sprinkler, scarecrow, compost, bird_feeder, lantern, seat, beauty
+    amount     number used by storage / pockets
+"""
+
+import json
+import time
+
+import config
+from world import CROPS, FOOD, GATHERABLE
+
+RECIPE_FILE = config.BASE_DIR / "recipes.json"
+EFFECTS = {"storage", "pockets", "watering_can", "sprinkler", "scarecrow", "compost", "bird_feeder",
+           "lantern", "seat", "beauty"}
+PLACES = {"house", "garden", "farm", "pond", "tool"}
+JUNK = {"red leaf", "feather", "dandelion", "snail shell", "lost button", "icicle", "holly sprig"}
+
+_cache = {"mtime": None, "recipes": [], "errors": []}
+
+
+def recipes():
+    """All valid recipes (re-read when recipes.json changes)."""
+    try:
+        mtime = RECIPE_FILE.stat().st_mtime
+    except OSError:
+        return []
+    if mtime != _cache["mtime"]:
+        _cache["mtime"] = mtime
+        try:
+            raw = json.loads(RECIPE_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            _cache["errors"] = [f"recipes.json: {e}"]
+            raw = []
+        good, errors = [], []
+        for r in raw if isinstance(raw, list) else []:
+            if not isinstance(r, dict) or not r.get("name") or not isinstance(r.get("materials"), dict):
+                errors.append(f"skipped a recipe without name/materials: {str(r)[:60]}")
+                continue
+            r = dict(r)
+            r["name"] = str(r["name"]).lower()[:30]
+            r["materials"] = {str(k).lower(): max(1, int(v)) for k, v in r["materials"].items()}
+            r.setdefault("need", "beauty")
+            r.setdefault("skill", 0)
+            r.setdefault("max", 1)
+            r.setdefault("secs", 15)
+            r.setdefault("desc", "")
+            if r.get("effect") not in EFFECTS:
+                r["effect"] = "beauty"
+            if r.get("place") not in PLACES:
+                r["place"] = "garden"
+            good.append(r)
+        _cache["recipes"], _cache["errors"] = good, errors
+    return _cache["recipes"]
+
+
+def errors():
+    recipes()
+    return _cache["errors"]
+
+
+def get(name):
+    name = (name or "").lower().strip()
+    return next((r for r in recipes() if r["name"] == name), None)
+
+
+def known(mind):
+    """Recipes its building skill allows."""
+    lvl = mind.level("building")
+    return [r for r in recipes() if r["skill"] <= lvl]
+
+
+# ---------------------------------------------------------------------------
+# Needs: how much it wants each kind of thing right now (0..1)
+# ---------------------------------------------------------------------------
+def needs(world, mind):
+    s, m = mind.s, mind.mood
+    today = s["stats"]["today"]
+    out = {}
+    chest_use = len(world.chest) / max(1, world.chest_slots())
+    out["storage"] = min(1.0, max(0.0, (chest_use - 0.5) * 2.5))
+    out["full pockets"] = min(1.0, today.get("pockets full", 0) / 3)
+    out["thirsty crops"] = min(1.0, len(world.d["crops"]) / 10)
+    crow = world.d.get("crow_day")
+    out["crows"] = 1.0 if crow else (0.15 if len(world.d["crops"]) >= 4 else 0)
+    quiet = (time.time() - s["last_interaction"]) / 60
+    out["company"] = min(1.0, quiet / 120) * 0.7 + 0.3 * mind.interest("birds")
+    out["dark evenings"] = 0.6 if world.season in ("autumn", "winter") else 0.1
+    out["somewhere to sit"] = min(1.0, today.get("pond", 0) / 3 + 0.3 * mind.likes("pond"))
+    stuff = sum(v for k, v in list(world.inventory.items()) + list(world.chest.items())
+                if k in JUNK or k in CROPS)
+    out["too much stuff"] = min(1.0, max(0.0, (stuff - 6) / 10))
+    out["beauty"] = min(1.0, 0.15 + 0.25 * mind.level("art") + 0.4 * mind.interest("art")) * \
+        (0.5 + m["happiness"] * 0.5)
+    return out
+
+
+def need_for(recipe, world, mind, n=None):
+    n = n or needs(world, mind)
+    if recipe["need"] in n:
+        return n[recipe["need"]]
+    # a need this code doesn't know: it builds it on a whim, if the idea appeals
+    return 0.2 + 0.5 * max(0.0, mind.likes(recipe["name"]) + mind.interest(recipe["name"]))
+
+
+def missing(recipe, world):
+    """{item: how many more it needs}, counting pockets and chest."""
+    return {k: v - world.have(k) for k, v in recipe["materials"].items() if world.have(k) < v}
+
+
+def gatherable(item):
+    return item in GATHERABLE
+
+
+def candidates(world, mind):
+    """[(score, recipe)] of things worth building now, best first."""
+    n = needs(world, mind)
+    out = []
+    for r in known(mind):
+        if world.count_made(r["name"]) >= r["max"]:
+            continue
+        if r["effect"] == "pockets" and world.has_tool("pockets"):
+            continue
+        strength = need_for(r, world, mind, n)
+        if strength < 0.3:
+            continue
+        miss = missing(r, world)
+        # things it has to ask for are less attractive than things it can gather
+        ask = sum(v for k, v in miss.items() if not gatherable(k))
+        score = strength * (1 + 0.4 * mind.interest("building")) / (1 + 0.15 * sum(miss.values()) + 0.3 * ask)
+        out.append((score, r))
+    out.sort(key=lambda sr: -sr[0])
+    return out
+
+
+def describe(world, mind):
+    """For the AI's view of itself."""
+    s = mind.s
+    lines = []
+    proj = get(s.get("project"))
+    if proj:
+        miss = missing(proj, world)
+        need = ", ".join(f"{v} {k}" for k, v in miss.items()) or "nothing - ready to build"
+        lines.append(f"Current project: a {proj['name']} ({proj['desc']}). Still need: {need}.")
+    ideas = [r["name"] for _, r in candidates(world, mind)[:4]]
+    if ideas:
+        lines.append("Things you feel you need to build: " + ", ".join(ideas) + ".")
+    know = [f"{r['name']} ({', '.join(f'{v} {k}' for k, v in r['materials'].items())})" for r in known(mind)]
+    if know:
+        lines.append("Recipes you know: " + "; ".join(know) + ".")
+    return "\n".join(lines)

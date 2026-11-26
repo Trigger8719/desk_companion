@@ -1,0 +1,17 @@
+# Never commit secrets
+.env
+*.key
+groq_key
+
+# Your creature's personal life
+data/
+creations/
+
+__pycache__/
+*.pyc
+
+# books the Wikipedia feed fetched (personal to your creature)
+library/wikipedia/
+
+# archived creatures (see main.py --reset)
+archive/

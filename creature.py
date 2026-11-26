@@ -1,0 +1,627 @@
+"""The creature's body and its moment-to-moment behaviour.
+
+This runs locally every frame with no AI calls: it picks activities by scoring
+them against mood, quirks, likes, time of day and the AI's latest 'focus', then
+walks there and does them. The AI only steers (every few minutes); the body
+fills the time in between. That's what keeps it lively within free-plan limits.
+"""
+
+import math
+import random
+import time
+
+import config
+import crafting
+from world import BED, CROPS, DOOR, FOOD, GATHERABLE, INSIDE, SPOTS, in_house
+
+SPEED = 2.4   # tiles per second
+
+
+class Step:
+    def __init__(self, kind, target=None, secs=0.0, fn=None, pose="idle", label=""):
+        self.kind, self.target, self.secs, self.fn, self.pose, self.label = kind, target, secs, fn, pose, label
+
+
+class Creature:
+    def __init__(self, world, mind, library=None):
+        self.world, self.mind, self.library = world, mind, library
+        pos = world.d.get("pos") or list(DOOR)
+        self.x, self.y = float(pos[0]), float(pos[1])
+        self.path = []
+        self.steps = []
+        self.step_t = 0.0
+        self.pose = "idle"          # idle, walk, work, sit, sleep, read, dance, eat
+        self.facing = 1
+        self.activity = "waking up"
+        self.focus = None           # from the AI: farm/explore/create/rest/home
+        self.focus_until = 0
+        self.want_plant = None
+        self.recent = []            # recent activity names (for variety)
+        self.bubble = None          # (text, kind, until)  kind: say/think
+        self.emote = None           # (symbol, until)
+        self.asleep_for_night = False
+        self.wants_create = False   # set when it sits down to make something
+        self.wants_read = None      # book id, set when it sits down with a book
+        self.reads_left = 0         # set by life.py (daily research budget)
+        self.creations_left = 2     # set by life.py
+        self.reading = None         # title of the book in its hands
+        self.carrying = None        # something it's moving
+        self.anim = 0.0
+
+    # ---------- helpers ----------
+    @property
+    def tile(self):
+        return (int(round(self.x)), int(round(self.y)))
+
+    def say(self, text, kind="say", secs=None):
+        secs = secs or max(5, min(14, len(text) / 9))
+        self.bubble = (text, kind, time.time() + secs)
+
+    def emote_(self, sym, secs=2.5):
+        self.emote = (sym, time.time() + secs)
+
+    @property
+    def busy_working(self):
+        return self.pose in ("work", "walk", "dance")
+
+    @property
+    def visible(self):
+        return True                  # the house is a cutaway now: always on show
+
+    @property
+    def indoors(self):
+        return in_house(*self.tile)
+
+    def go_to_bed(self):
+        self.steps = [Step("goto", BED, label="heading home to bed"),
+                      Step("wait", secs=1e9, pose="sleep", label="asleep in bed")]
+        self.path = []
+        self.asleep_for_night = True
+
+    def wake(self):
+        self.asleep_for_night = False
+        self.steps = []
+        self.x, self.y = float(BED[0]), float(BED[1])
+        self.pose = "idle"
+        self.activity = "waking up"
+        self.emote_("!")
+
+    # ---------- per-frame update ----------
+    def update(self, dt, clock):
+        self.anim += dt
+        if self.bubble and time.time() > self.bubble[2]:
+            self.bubble = None
+        if self.emote and time.time() > self.emote[1]:
+            self.emote = None
+        if not self.steps:
+            if self.asleep_for_night:
+                return
+            self._choose(clock)
+        self._run_step(dt)
+        self.world.d["pos"] = [round(self.x), round(self.y)]
+
+    def _run_step(self, dt):
+        if not self.steps:
+            return
+        s = self.steps[0]
+        if s.label:
+            self.activity = s.label
+        if s.kind == "goto":
+            if not self.path:
+                p = self.world.path(self.tile, s.target)
+                if p is None:          # unreachable, give up on this plan
+                    self.steps = []
+                    return
+                if not p:
+                    self.steps.pop(0)
+                    self.path = []
+                    return
+                self.path = p
+            tx, ty = self.path[0]
+            dx, dy = tx - self.x, ty - self.y
+            dist = math.hypot(dx, dy)
+            speed = SPEED * (0.55 if self.mind.mood["energy"] < 0.25 else 1.0)
+            if dist < 0.05:
+                self.x, self.y = float(tx), float(ty)
+                self.path.pop(0)
+                if not self.path:
+                    self.steps.pop(0)
+            else:
+                step = min(dist, speed * dt)
+                self.x += dx / dist * step
+                self.y += dy / dist * step
+                if abs(dx) > 0.01:
+                    self.facing = 1 if dx > 0 else -1
+            self.pose = "walk"
+        else:  # "wait" / "do"
+            self.pose = s.pose
+            self.step_t += dt
+            if self.step_t >= s.secs:
+                self.step_t = 0
+                self.steps.pop(0)
+                if s.fn:
+                    s.fn()
+
+    # ---------- choosing what to do ----------
+    def _choose(self, clock):
+        hour = clock.now().hour
+        m, w, mind = self.mind.mood, self.world, self.mind
+        focus = self.focus if time.time() < self.focus_until else None
+        options = []   # (score, name, builder)
+
+        def add(name, score, builder, activity_key=None):
+            if score <= 0:
+                return
+            score *= mind.weight(activity_key or name)
+            if focus and (activity_key or name) in FOCUS_MAP.get(focus, ()):
+                score *= 2.2
+            score *= 0.5 ** self.recent[-4:].count(name)     # prefer variety
+            options.append((score * random.uniform(0.7, 1.3), name, builder, activity_key or name))
+
+        crops = [(tuple(map(int, k.split(","))), c) for k, c in w.d["crops"].items()]
+        dry = [p for p, c in crops if not c["watered"] and not w.ripe(c)]
+        ripe = [p for p, c in crops if w.ripe(c)]
+        empty = [p for p in w.soil_tiles() if not w.crop_at(*p)]
+        seeds = w.seeds()
+        morning = 1.6 if hour < 12 else 1.0
+
+        if w.d["mailbox"]:
+            add("mailbox", 6, self._plan_mailbox)
+        if dry and w.season != "winter":
+            add("water", 2.2 * morning * (0.6 + len(dry) / 4), lambda: self._plan_water(dry), "farm")
+        if ripe and w.room(w.crop_at(*ripe[0])["type"]):
+            add("harvest", 3.0, lambda: self._plan_harvest(ripe), "farm")
+        if empty and seeds and w.season != "winter":
+            add("plant", 1.8, lambda: self._plan_plant(empty, seeds), "farm")
+        if not empty and seeds and w.tillable() and len(w.soil_tiles()) < 16 and m["energy"] > 0.4:
+            add("till", 0.9, self._plan_till, "farm")
+        if w.d["forage"] and not w.pockets_full():
+            add("forage", 1.2 + m["curiosity"] * 1.5, self._plan_forage)
+        # --- pockets, chest and building ---
+        free = w.pocket_slots() - len(w.inventory)
+        fetch = self._wanted_from_chest()
+        if free <= 0 or (free == 1 and random.random() < 0.5) or fetch:
+            add("stash", 4.0 if free <= 0 else 1.6, self._plan_stash, "home")
+        daily = mind.daily(w.d.get("day") or "")
+        proj = crafting.get(mind.s.get("project"))
+        if mind.s.get("project") and (not proj or w.count_made(proj["name"]) >= proj["max"]):
+            mind.s["project"], proj = None, None
+        if proj:
+            miss = crafting.missing(proj, w)
+            gather = [k for k in miss if crafting.gatherable(k)]
+            if not miss and daily.get("builds", 0) < config.MAX_BUILDS_PER_DAY:
+                add("build", 2.6, lambda: self._plan_build(proj))
+            elif gather and not w.pockets_full():
+                add("gather", 1.7, lambda: self._plan_gather(random.choice(gather)))
+        elif daily.get("builds", 0) < config.MAX_BUILDS_PER_DAY:
+            ideas = crafting.candidates(w, mind)
+            if ideas:
+                add("plan", 0.6 + ideas[0][0] * 1.4, lambda: self._plan_project(ideas[0][1]))
+        things = w.d["decor"] + w.d["builds"]
+        if things:
+            add("tidy", 0.15 + 0.05 * len(things), self._plan_tidy, "decorate")
+        add("explore", 0.6 + m["curiosity"] * 1.2, self._plan_explore)
+        add("pond", 0.5 + m["grumpiness"] * 1.2 + (0.6 if m["happiness"] < 0.35 else 0), self._plan_pond)
+        if self.creations_left > 0:
+            add("create", 0.35 + m["happiness"] * 0.4 + m["curiosity"] * 0.3, self._plan_create)
+        add("home", 0.4 + (0.8 if w.weather in ("rain", "snow") else 0) + m["grumpiness"] * 0.5, self._plan_home)
+        if self.library and self.reads_left > 0 and self.library.books():
+            wet = 0.7 if w.weather in ("rain", "snow") else 0
+            add("read", 0.5 + m["curiosity"] * 1.3 + wet - (0.4 if m["energy"] < 0.2 else 0), self._plan_read)
+        add("rest", (1 - m["energy"]) ** 2 * 5, self._plan_rest)
+        food = [k for k in w.inventory if k in FOOD]
+        if food and m["energy"] < 0.55:
+            add("eat", 1.5, lambda: self._plan_eat(food))
+        add("dance", m["silliness"] ** 2 * 1.5, self._plan_dance)
+        undecorated = [c for c in mind.s["creations"] if not c.get("placed")]
+        if undecorated:
+            add("decorate", 0.8, lambda: self._plan_decorate(undecorated[-1]))
+        add("idle", 0.4, self._plan_idle)
+
+        score, name, builder, key = max(options, key=lambda o: o[0])
+        self.recent = (self.recent + [name])[-8:]
+        mind.did(key)
+        steps = builder()
+        self.steps = steps or [Step("wait", secs=3, label="dithering")]
+
+    # ---------- plans ----------
+    def _plan_water(self, dry):
+        dry = sorted(dry, key=lambda p: abs(p[0] - self.x) + abs(p[1] - self.y))[:4]
+        steps = []
+        for p in dry:
+            steps += [Step("goto", p, label="watering the crops"),
+                      Step("do", secs=0.7 if self.world.has_tool("watering_can") else 1.6, pose="work",
+                           fn=lambda p=p: self.world.water(*p))]
+        def done():
+            self.mind.event(f"watered {len(dry)} crops")
+            self.mind.practice("farming", 0.4 * len(dry))
+        steps.append(Step("do", secs=0.1, fn=done))
+        return steps
+
+    def _plan_harvest(self, ripe):
+        p = min(ripe, key=lambda p: abs(p[0] - self.x) + abs(p[1] - self.y))
+        def done():
+            crop = self.world.harvest(*p)
+            if not crop and self.world.crop_at(*p):
+                self.mind.did("pockets full")
+            if crop:
+                self.mind.practice("farming", 2)
+                feel = self.mind.likes(crop)
+                self.mind.nudge(happiness=0.08 + 0.1 * feel, energy=-0.02)
+                self.emote_("♥" if feel > 0.2 else "!")
+                self.mind.event(f"harvested a {crop}" + (" (my favourite!)" if feel > 0.3 else ""), "harvest")
+        return [Step("goto", p, label="harvesting"), Step("do", secs=2.0, pose="work", fn=done)]
+
+    def _plan_plant(self, empty, seeds):
+        if self.want_plant in seeds:
+            crop = self.want_plant
+        else:  # plant what it likes most, a bit randomly
+            crop = max(seeds, key=lambda c: self.mind.likes(c) + random.random() * 0.4)
+        p = random.choice(empty)
+        def done():
+            if self.world.plant(*p, crop):
+                self.mind.practice("farming", 1)
+                self.mind.event(f"planted {crop}")
+                if crop == self.want_plant:
+                    self.want_plant = None
+        return [Step("goto", p, label=f"planting {crop}"), Step("do", secs=2.2, pose="work", fn=done)]
+
+    def _plan_till(self):
+        options = self.world.tillable()
+        near = [p for p in options if any(abs(p[0] - s[0]) + abs(p[1] - s[1]) == 1 for s in self.world.soil_tiles())]
+        p = random.choice(near or options)
+        def done():
+            self.world.till(*p)
+            self.mind.practice("farming", 1.5)
+            self.mind.nudge(energy=-0.04)
+            self.mind.event("dug a new plot in the farm")
+        return [Step("goto", p, label="digging a new plot"), Step("do", secs=3.5, pose="work", fn=done)]
+
+    def _plan_forage(self):
+        f = min(self.world.d["forage"], key=lambda f: abs(f["x"] - self.x) + abs(f["y"] - self.y))
+        p = (f["x"], f["y"])
+        def done():
+            item = self.world.pick_up(*p)
+            if not item:
+                if any((f["x"], f["y"]) == p for f in self.world.d["forage"]):
+                    self.mind.did("pockets full")
+                return
+            self.mind.practice("foraging", 1)
+            feel = self.mind.likes(item)
+            if feel < -0.2:
+                self.mind.nudge(happiness=-0.05, grumpiness=0.04)
+                self.emote_("…")
+            else:
+                self.mind.nudge(happiness=0.04 + 0.08 * max(0, feel), curiosity=0.03)
+                self.emote_("!")
+            self.mind.event(f"found a {item}" + (" (ugh)" if feel < -0.2 else ""), "found")
+        return [Step("goto", p, label=f"investigating something"), Step("do", secs=1.5, pose="work", fn=done)]
+
+    def _plan_explore(self):
+        places = list(SPOTS.items())
+        liked = [(n, p) for n, p in places if self.mind.likes(n) > 0.2]
+        name, p = random.choice(liked or places) if random.random() < 0.6 else ("somewhere", None)
+        if p is None:
+            for _ in range(20):
+                p = (random.randint(1, 23), random.randint(1, 12))
+                if self.world.walkable(*p):
+                    break
+        def look():
+            self.emote_("?")
+            if random.random() < 0.3:
+                self.mind.event(f"wandered over to the {name}")
+        return [Step("goto", p, label=f"wandering to the {name}" if name != "somewhere" else "wandering"),
+                Step("do", secs=random.uniform(3, 8), fn=look, label="looking around")]
+
+    def _plan_pond(self):
+        def done():
+            self.mind.nudge(grumpiness=-0.05, happiness=0.03)
+            if random.random() < 0.3:
+                self.mind.event("sat by the pond for a while")
+        return [Step("goto", SPOTS["pond"], label="going to the pond"),
+                Step("do", secs=random.uniform(20, 50), pose="sit", fn=done, label="staring at the pond")]
+
+    def _plan_create(self):
+        def start():
+            self.wants_create = True    # life.py notices and asks the voice model
+        at_desk = self.world.weather in ("rain", "snow") or random.random() < 0.4
+        spot, where = (INSIDE["desk"], "the desk") if at_desk else (SPOTS["bench"], "the bench")
+        return [Step("goto", spot, label=f"off to {where}"),
+                Step("do", secs=1, pose="sit", fn=start, label="making something"),
+                Step("wait", secs=25, pose="sit", label="making something")]
+
+    def pick_book(self):
+        """Choose a book: unread ones, liked topics, its obsession and requests all pull."""
+        books = self.library.books() if self.library else []
+        if not books:
+            return None
+        read = self.mind.s.get("reading", {})
+        want = (self.mind.s.get("want_to_read") or "").lower()
+        obsession = (self.mind.s.get("obsession") or "").lower()
+        def score(b):
+            r = read.get(b.id, {})
+            sc = 1.0 + (1.5 if not r else -0.35 * min(3, r.get("times", 0)))
+            text = " ".join(b.tags + [b.title.lower()])
+            sc += sum(self.mind.likes(t) for t in b.tags) + self.mind.likes(b.title) * 0.5
+            if want and (want in text or any(t in want for t in b.tags)):
+                sc += 3
+            if obsession and (obsession in text or any(t in obsession for t in b.tags)):
+                sc += 1.2
+            return max(0.05, sc) * random.uniform(0.6, 1.4)
+        return max(books, key=score)
+
+    def _plan_read(self):
+        book = self.pick_book()
+        if not book:
+            return None
+        def start():
+            self.reading = book.title
+            self.wants_read = book.id   # life.py notices and asks the brain to research it
+        def done():
+            self.reading = None
+            self.mind.nudge(curiosity=-0.04, energy=-0.02)
+        return [Step("goto", INSIDE["read"], label="browsing the bookshelf"),
+                Step("do", secs=2, pose="work", fn=start, label=f"picking out '{book.title[:24]}'"),
+                Step("do", secs=random.uniform(35, 70), pose="read", fn=done, label=f"reading '{book.title[:28]}'")]
+
+    def _plan_home(self):
+        def done():
+            self.mind.nudge(energy=0.05, grumpiness=-0.03)
+        spot, label = random.choice([(INSIDE["rug"], "lounging on the rug"), (INSIDE["desk"], "fiddling at its desk"),
+                                     ((3, 3), "pottering about inside"), ((6, 3), "tidying up")])
+        return [Step("goto", spot, label="going home"),
+                Step("do", secs=random.uniform(40, 120), pose="sit" if spot != (6, 3) else "work",
+                     fn=done, label=label)]
+
+    def _plan_rest(self):
+        secs = random.uniform(60, 180) * (1.6 if self.mind.has("napper") else 1)
+        def done():
+            self.mind.nudge(energy=0.25)
+            self.mind.event("had a nap")
+        here = self.tile
+        return [Step("do", secs=1, pose="idle", fn=lambda: self.emote_("z"), label="yawning"),
+                Step("do", secs=secs, pose="sleep", fn=done, label="napping")] if random.random() < 0.6 else \
+               [Step("goto", BED, label="going for a nap"),
+                Step("do", secs=secs, pose="sleep", fn=done, label="napping in bed")]
+
+    def _plan_eat(self, food):
+        item = max(food, key=lambda f: self.mind.likes(f) + random.random() * 0.3)
+        def done():
+            if self.world.take_item(item):
+                feel = self.mind.likes(item)
+                self.mind.nudge(energy=0.2, happiness=0.05 + 0.1 * feel)
+                self.emote_("♥" if feel > 0.2 else "~")
+                self.mind.event(f"ate a {item}")
+        return [Step("do", secs=3, pose="eat", fn=done, label=f"munching a {item}")]
+
+    def _plan_dance(self):
+        def done():
+            self.mind.nudge(silliness=-0.05, happiness=0.06, energy=-0.03)
+        return [Step("do", secs=random.uniform(4, 8), pose="dance", fn=done, label="dancing")]
+
+    def _plan_decorate(self, creation):
+        kind = {"poem": "signpost", "song": "signpost", "story": "signpost", "doodle": "easel",
+                "invention": "contraption"}.get(creation.get("kind", ""), "statue")
+        def done():
+            spot = self.world.place_decor(kind, creation["title"])
+            creation["placed"] = True
+            if spot:
+                self.mind.event(f"put my {creation['kind']} '{creation['title']}' out in the garden")
+                self.emote_("♪")
+        return [Step("goto", (4, 7), label="putting up its latest creation"),
+                Step("do", secs=3, pose="work", fn=done)]
+
+    def _plan_mailbox(self):
+        def done():
+            gifts = self.world.d["mailbox"]
+            self.world.d["mailbox"] = []
+            for g in gifts:
+                item, qty = g["item"], g.get("qty", 1)
+                got = self.world.add_item(item, qty)
+                if got < qty:                                   # pockets full: carry the rest home
+                    self.world.add_item(item, qty - got, "chest")
+                feel = self.mind.likes(item)
+                asked = next((r for r in self.mind.open_requests() if r["item"].lower() == item.lower()), None)
+                if asked:
+                    asked["status"] = "granted"
+                    self.mind.nudge(happiness=0.3, grumpiness=-0.2)
+                    self.mind.event(f"Aaron brought me the {item} I asked for! ({asked.get('reason', '')})", "gift")
+                    self.say(f"The {item}! You remembered!")
+                else:
+                    self.mind.nudge(happiness=0.15 + 0.1 * feel, grumpiness=-0.1)
+                    self.mind.event(f"found a gift from Aaron in the mailbox: {qty} {item}", "gift")
+            self.emote_("♥")
+        return [Step("goto", SPOTS["mailbox"], label="checking the mailbox"),
+                Step("do", secs=2, pose="work", fn=done)]
+
+    # ---------- pockets, chest, gathering, building ----------
+    def _keep(self):
+        """What it wants to keep in its pockets: some seeds, a snack, project materials."""
+        w, keep = self.world, {}
+        seeds = sorted(w.seeds(), key=lambda c: -self.mind.likes(c))[:2]
+        for c in seeds:
+            keep[f"{c} seeds"] = 5
+        food = [k for k in w.inventory if k in FOOD]
+        if food:
+            keep[max(food, key=self.mind.likes)] = 2
+        proj = crafting.get(self.mind.s.get("project"))
+        if proj:
+            for k, v in proj["materials"].items():
+                keep[k] = max(keep.get(k, 0), v)
+        return keep
+
+    def _wanted_from_chest(self):
+        w, want = self.world, {}
+        proj = crafting.get(self.mind.s.get("project"))
+        if proj and not crafting.missing(proj, w):
+            for k, v in proj["materials"].items():
+                if w.inventory.get(k, 0) < v and w.chest.get(k):
+                    want[k] = v - w.inventory.get(k, 0)
+        if not w.seeds() and any(not w.crop_at(*p) for p in w.soil_tiles()) and w.season != "winter":
+            for k in w.chest:
+                if k.endswith(" seeds"):
+                    want[k] = 5
+                    break
+        if self.mind.mood["energy"] < 0.4 and not any(k in FOOD for k in w.inventory):
+            food = [k for k in w.chest if k in FOOD]
+            if food:
+                want[max(food, key=self.mind.likes)] = 1
+        return want
+
+    def _sort_pockets(self):
+        w, keep, moved = self.world, self._keep(), 0
+        for item, n in list(w.inventory.items()):
+            extra = n - keep.get(item, 0)
+            if extra > 0:
+                moved += w.move(item, extra, "chest")
+        for item, n in self._wanted_from_chest().items():
+            w.move(item, n, "pockets")
+        return moved
+
+    def _plan_stash(self):
+        def done():
+            moved = self._sort_pockets()
+            if moved:
+                self.mind.event(f"put {moved} things away in the chest")
+            elif len(self.world.chest) >= self.world.chest_slots():
+                self.mind.event("the chest is completely full!")
+                self.mind.did("chest full")
+        return [Step("goto", INSIDE["chest"], label="emptying its pockets"),
+                Step("do", secs=3, pose="work", fn=done, label="rummaging in the chest")]
+
+    def _plan_gather(self, item):
+        w = self.world
+        day = w.d.get("day") or ""
+        src = GATHERABLE[item]
+        if src == "tree":
+            trees = [tuple(t) for t in w.d["trees"]
+                     if w.d["trees_used"].get(f"{t[0]},{t[1]}") != day and 0 < t[0] < 24 and 0 < t[1] < 13]
+            if not trees:
+                return None
+            spot = min(trees, key=lambda t: abs(t[0] - self.x) + abs(t[1] - self.y) + random.random() * 4)
+        elif src == "pond":
+            sand = [(x, y) for y in range(14) for x in range(25) if w.ground(x, y) == "sand" and w.walkable(x, y)]
+            spot = random.choice(sand)
+        else:
+            spot = None
+            for _ in range(20):
+                p = (random.randint(1, 23), random.randint(7 if src == "meadow" else 1, 12))
+                if w.walkable(*p) and w.ground(*p) == "grass":
+                    spot = p
+                    break
+            if not spot:
+                return None
+        verb = {"wood": "chopping wood", "twig": "looking for twigs", "stone": "looking for stones",
+                "reed": "cutting reeds", "clay": "digging clay", "straw": "gathering dry grass"}.get(item, f"gathering {item}")
+        def done():
+            if src == "tree":
+                w.d["trees_used"][f"{spot[0]},{spot[1]}"] = day
+            luck = {"tree": 1.0, "pond": 0.9, "meadow": 0.8, "ground": 0.6}[src]
+            if item in ("reed", "straw") and w.season == "winter":
+                luck = 0.1
+            n = (1 + (random.random() < 0.4 + 0.1 * self.mind.level("foraging"))) if random.random() < luck else 0
+            got = w.add_item(item, n) if n else 0
+            if n and not got:
+                self.mind.did("pockets full")
+            if got:
+                self.mind.practice("foraging", 1)
+                self.mind.event(f"gathered {got} {item}")
+                self.emote_("!")
+            self.mind.nudge(energy=-0.03)
+        return [Step("goto", spot, label=verb), Step("do", secs=4, pose="work", fn=done)]
+
+    def _plan_project(self, recipe):
+        def done():
+            self.mind.s["project"] = recipe["name"]
+            miss = crafting.missing(recipe, self.world)
+            self.mind.event(f"decided to build a {recipe['name']}" +
+                            (f" (still need {', '.join(f'{v} {k}' for k, v in miss.items())})" if miss else ""), "plan")
+            self.say(f"I need a {recipe['name']}. I'm going to make one.", "think")
+            self.emote_("!")
+        return [Step("goto", INSIDE["desk"], label="sketching plans at the desk"),
+                Step("do", secs=6, pose="sit", fn=done, label="drawing up plans")]
+
+    def _plan_build(self, recipe):
+        w, steps = self.world, []
+        if any(w.inventory.get(k, 0) < v for k, v in recipe["materials"].items()):
+            def fetch():
+                for item, n in list(w.inventory.items()):        # make room for the materials
+                    if item not in recipe["materials"]:
+                        w.move(item, n, "chest")
+                for k, v in recipe["materials"].items():
+                    w.move(k, v - w.inventory.get(k, 0), "pockets")
+            steps += [Step("goto", INSIDE["chest"], label=f"fetching things for the {recipe['name']}"),
+                      Step("do", secs=2, pose="work", fn=fetch)]
+        tool = recipe["place"] == "tool"
+        tile = None if tool else w.build_spot(recipe["place"])
+        if not tool and tile is None:
+            self.mind.event(f"couldn't find anywhere to put a {recipe['name']}")
+            self.mind.s["project"] = None
+            return None
+        stand = INSIDE["desk"] if tool else next(
+            ((tile[0] + dx, tile[1] + dy) for dx, dy in ((0, 1), (-1, 0), (1, 0), (0, -1))
+             if w.walkable(tile[0] + dx, tile[1] + dy)), tile)
+        def done():
+            if any(w.inventory.get(k, 0) < v for k, v in recipe["materials"].items()):
+                self.mind.event(f"tried to build a {recipe['name']} but was missing something")
+                return
+            spot = tile
+            if not tool and (spot in w.blocked() or not w._reachable_after(spot)):
+                spot = w.build_spot(recipe["place"])
+            if not tool and spot is None:
+                return
+            for k, v in recipe["materials"].items():
+                w.take_item(k, v)
+            w.add_build(recipe, spot, w.d.get("day"))
+            if recipe["effect"] == "scarecrow":
+                w.d["crow_day"] = None
+            self.mind.s["project"] = None
+            self.mind.daily(w.d.get("day") or "")["builds"] += 1
+            self.mind.practice("building", 6 + 4 * recipe["skill"])
+            self.mind.add_interest("building", 0.05)
+            self.mind.nudge(happiness=0.15, energy=-0.08)
+            self.mind.event(f"built a {recipe['name']}!", "built")
+            self.say(f"Done! One {recipe['name']}.", "say")
+            self.emote_("♪")
+        secs = recipe["secs"] * max(0.5, 1 - 0.08 * self.mind.level("building"))
+        steps += [Step("goto", stand, label=f"off to build a {recipe['name']}"),
+                  Step("do", secs=secs, pose="work", fn=done, label=f"building a {recipe['name']}")]
+        return steps
+
+    def _plan_tidy(self):
+        w = self.world
+        things = w.d["decor"] + w.d["builds"]
+        thing = random.choice(things)
+        place = next((r["place"] for r in crafting.recipes() if r["name"] == thing.get("kind")), "garden")
+        if place in ("house", "tool"):
+            return None
+        new = w.build_spot(place)
+        if not new:
+            return None
+        name = thing.get("title") or thing.get("kind")
+        def pick_up():
+            self.carrying = name
+        def put_down():
+            self.carrying = None
+            if w.move_thing(thing, *new):
+                self.mind.event(f"moved my {thing.get('kind')} somewhere better")
+                self.emote_("♪")
+        return [Step("goto", (thing["x"], thing["y"]), label=f"rearranging the {thing.get('kind')}"),
+                Step("do", secs=1.5, pose="work", fn=pick_up),
+                Step("goto", new, label=f"carrying the {thing.get('kind')}"),
+                Step("do", secs=1.5, pose="work", fn=put_down)]
+
+    def _plan_idle(self):
+        return [Step("do", secs=random.uniform(3, 8), label="pondering")]
+
+
+FOCUS_MAP = {
+    "farm": ("water", "harvest", "plant", "till", "farm"),
+    "explore": ("explore", "forage"),
+    "create": ("create", "decorate"),
+    "rest": ("rest", "pond", "home", "eat"),
+    "home": ("home", "decorate", "read", "stash"),
+    "build": ("build", "gather", "plan"),
+    "read": ("read",),
+    "play": ("dance", "explore"),
+}

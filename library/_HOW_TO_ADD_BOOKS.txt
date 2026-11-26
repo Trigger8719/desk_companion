@@ -1,0 +1,21 @@
+Drop .md or .txt files in this folder (or in subfolders) and your creature can read them
+on its bookshelf. Files starting with _ or . are ignored (like this one).
+
+Optional header, either markdown front matter:
+
+    ---
+    title: How bees talk
+    tags: nature, insects
+    ---
+
+or plain lines at the very top of the file:
+
+    Title: How bees talk
+    Tags: nature, insects
+
+Subfolder names are tags too: library/space/moon.txt is tagged "space".
+Only the first 3000 characters of each book's text are read (LIBRARY_MAX_CHARS in config.py).
+Longer books are cut off at that point and flagged in the Info panel.
+
+The wikipedia/ folder is filled each workday morning by feed.py. Books there are removed
+after 21 days; move one into another folder if you want it to stay.

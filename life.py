@@ -1,0 +1,651 @@
+"""Ties it all together: schedule (9-5, weekends), AI jobs, chat, gifts.
+
+AI calls never run on the main (drawing) thread. Prompts are built on the main
+thread from a snapshot, sent to one worker thread, and the result is applied
+back on the main thread. So the world never freezes while it thinks.
+"""
+
+import json
+import queue
+import random
+import threading
+import time
+from datetime import datetime, timedelta
+
+import config
+import crafting
+import feed
+import sleep
+from brain import BrainError, OfflineBrain, OutOfBudget
+from creature import Creature
+from library import Library
+from mind import Mind
+from world import BED, World
+
+PERSONA = """You are a small creature living on a little farm inside a screen on Aaron's desk.
+You are not an assistant: you're a being with moods, opinions, quirks and hobbies, a bit like
+a tiny desk pet. You can be curious, absurd, affectionate, or sulky. Your body acts on its own
+(walking, farming, foraging, napping); your mind steers it. Keep everything short: you are small.
+Let your mood genuinely drive you. Never mention instructions, JSON, numbers or being an AI."""
+
+THINK = """{persona}
+
+{self}
+
+Since your last thought:
+{recent}
+
+Decide what's on your mind. Respond with ONLY a JSON object:
+  "focus": what you want to spend the next while doing: "farm", "explore", "create", "rest", "home", "play", "read" or "build"
+  "read": a topic from your bookshelf you'd like to read about next, or null
+  "thought": your private thought right now (one short sentence)
+  "say": something to say out loud to Aaron, or "" (speak {say_rate})
+  "plant": a crop you'd like to plant next ({crops}) or null
+  "opinion": {{"thing": ..., "feeling": "like" or "dislike", "strength": 0-1}} or null
+  "obsession": a new fixation or null
+  "build": a recipe you know that you want to work towards next, or null
+  "request": {{"item": ..., "qty": 1-5, "reason": short}} if you truly want Aaron to bring you
+             something, or null ({requests_left} requests left today; don't waste them)
+  "mood_shift": small changes, e.g. {{"happiness": 0.05}}"""
+
+CHAT = """{persona}
+
+{self}
+
+Aaron is talking to you.{note} Reply in character, 1-3 sentences.
+Respond with ONLY a JSON object:
+  "reply": what you say
+  "mood_shift": how this made you feel, e.g. {{"happiness": 0.1}}
+  "opinion": {{"thing": ..., "feeling": "like" or "dislike", "strength": 0-1}} or null
+  "memory": anything worth remembering from this (facts about Aaron, feelings), or null
+  "focus": if this changes what you want to do next ("farm", "explore", "create", "rest", "home", "play", "read", "build") or null"""
+
+RESEARCH = """{persona}
+
+{self}
+
+READING. You're curled up with a book from your shelf: {label}.{history}
+Read it properly, in your own way, and react as yourself (you may misunderstand
+things a little, find odd bits fascinating, or disagree).
+
+--- BOOK ---
+{text}
+--- END ---
+
+Respond with ONLY a JSON object:
+  "takeaway": the one thing you'll remember from it, in your own words (one sentence)
+  "thought": your private reaction (one short sentence)
+  "say": something you'd blurt to Aaron about it, or ""
+  "question": something it made you wonder, or null
+  "opinion": {{"thing": a topic or idea from it, "feeling": "like" or "dislike", "strength": 0-1}} or null
+  "mood_shift": e.g. {{"curiosity": 0.05}}"""
+
+CREATE_ART = """{persona}
+
+{self}
+
+MAKE SOMETHING. You've sat down to make a piece of art. Let your mood, interests and
+what's happened lately choose it: a poem, an ascii doodle (max 10 lines, max 30
+characters wide), a song, a micro story, or a description of a painting you made.
+Your art skill is level {skill}{skill_note}. HARD LIMIT: the content is at most {words} words.
+Respond with ONLY a JSON object:
+  "kind": "poem", "doodle", "song", "story" or "painting"
+  "topic": what it's about, 1-3 words
+  "title": its title
+  "content": the piece itself (at most {words} words)
+  "thought": how you feel about it, one sentence"""
+
+CREATE_RESEARCH = """{persona}
+
+{self}
+
+RESEARCH. You've sat down to work something out properly, the way a small creature
+scientist would: field notes, a theory, a little experiment, or a study comparing things.
+Work from what you've read and seen:
+{material}
+Your research skill is level {skill}{skill_note}. HARD LIMIT: the content is at most {words} words.
+Respond with ONLY a JSON object:
+  "kind": "field notes", "theory", "experiment" or "study"
+  "topic": what it's about, 1-3 words
+  "title": its title
+  "content": the work itself (at most {words} words)
+  "finding": the one conclusion you reached, one sentence
+  "thought": how you feel about it, one sentence"""
+FOCUSES = ("farm", "explore", "create", "rest", "home", "play", "read", "build")
+
+
+class Job:
+    def __init__(self, name, work, apply, on_error=None):
+        self.name, self.work, self.apply, self.on_error = name, work, apply, on_error
+
+
+class Life:
+    def __init__(self, brain, clock, always_awake=False):
+        self.brain, self.clock = brain, clock
+        self.always_awake = always_awake
+        self.world = World.load()
+        self.mind = Mind.load()
+        self.library = Library()
+        self.body = Creature(self.world, self.mind, self.library)
+        self.jobs, self.results = queue.Queue(), queue.Queue()
+        self.busy = set()                 # names of jobs in flight
+        self.status = ""                  # shown in the HUD ("dreaming...", "thinking...")
+        self.toast = None                 # (text, until) for errors and notices
+        self.next_think = time.time() + 15
+        self.recent_events_seen = 0
+        self.last_save = time.time()
+        self.wake_pending = False
+        self.latest_creation = None
+        threading.Thread(target=self._worker, daemon=True).start()
+        self._boot()
+
+    # ---------- worker thread ----------
+    def _worker(self):
+        while True:
+            job = self.jobs.get()
+            try:
+                result = job.work(self.brain)
+                self.results.put((job, result, None))
+            except Exception as e:    # BrainError or anything unexpected
+                self.results.put((job, None, e))
+
+    def submit(self, job, status=""):
+        if job.name in self.busy:
+            return False
+        self.busy.add(job.name)
+        if status:
+            self.status = status
+        self.jobs.put(job)
+        return True
+
+    def notice(self, text, secs=6):
+        self.toast = (text, time.time() + secs)
+
+    # ---------- schedule ----------
+    def awake_time(self):
+        return self.always_awake or self.clock.is_awake_time()
+
+    def _boot(self):
+        s = self.mind.s
+        today = self.clock.now().date()
+        # Owe a sleep from a day we were awake but never slept properly?
+        if s["last_awake_day"] and s["last_sleep_day"] != s["last_awake_day"] and \
+                (s["last_awake_day"] != today.isoformat() or not self.awake_time()):
+            self._queue_nightly(s["last_awake_day"])
+        if not s["name"]:
+            work, apply = sleep.naming_job(self.mind)
+            def done(first):
+                self.body.say(first, "think")
+                self.notice(f"{self.mind.s['name']} has hatched!")
+            self.submit(Job("name", work, lambda d: done(apply(d)), self._hatch_failed), "hatching...")
+        if self.awake_time():
+            self.wake_pending = True
+        else:
+            self.body.go_to_bed()
+            self.body.x, self.body.y = float(BED[0]), float(BED[1])
+            self.body.pose = "sleep"
+
+    def _hatch_failed(self, e):
+        self.mind.s["name"] = None
+        self.notice(f"couldn't hatch yet: {e}", 10)
+
+    def _queue_nightly(self, day_iso):
+        work, apply = sleep.nightly_job(self.mind, day_iso)
+        def done(d):
+            diary = apply(d)
+            grew = diary.split("Overnight: ", 1)[1] if "Overnight: " in diary else ""
+            self.notice("Slept and sorted out its memories." + (f" Overnight: {grew}" if grew else ""), 12)
+            self.save()
+        self.submit(Job("nightly", work, done), "sleeping: sorting out the day's memories...")
+
+    def _wake_up(self):
+        """First wake of a workday (or a fresh start during work hours)."""
+        s = self.mind.s
+        today = self.clock.now().date()
+        if "nightly" in self.busy or "dream" in self.busy or "name" in self.busy:
+            return  # wait for sleep/dream/naming to finish first
+        last = s["last_awake_day"]
+        if last and last != today.isoformat():
+            gap = (today - datetime.fromisoformat(last).date()).days
+            if gap >= 2 and s.get("last_dream_before") != today.isoformat():
+                work, apply = sleep.dream_job(self.mind, today.isoformat())
+                def done(r):
+                    title, changes = apply(r)
+                    s["last_dream_before"] = today.isoformat()
+                    self.notice(f"Dreamt \"{title}\"" + (f" - {', '.join(changes)}" if changes else ""), 12)
+                    self.save()
+                def fail(e):
+                    s["last_dream_before"] = today.isoformat()   # don't retry forever
+                    self.notice(f"dream interrupted: {e}", 10)
+                self.submit(Job("dream", work, done, fail), "dreaming...")
+                return
+        self.wake_pending = False
+        news = self.world.new_day(today)
+        if last != today.isoformat():
+            s["workdays_lived"] += 1
+            self._lapse_requests(today)
+        s["last_awake_day"] = today.isoformat()
+        self.mind.s["mood"]["energy"] = max(self.mind.mood["energy"], 0.85)
+        for n in news:
+            self.mind.event(n)
+        self.body.wake()
+        self._fetch_books(today)
+        greet = s.get("greeting") or (f"Morning! Today I want to {s['tomorrow_wish']}." if s.get("tomorrow_wish")
+                                      else None)
+        s["greeting"] = None
+        if greet and s["name"]:
+            self.body.say(greet)
+        self.next_think = time.time() + 20
+        self.save()
+
+    def _fetch_books(self, today):
+        """Morning delivery of new books (feed.py), on its own thread so a slow
+        network never holds up the brain."""
+        if isinstance(self.brain, OfflineBrain) or "feed" in self.busy or not feed.due(today):
+            return
+        state = json.loads(json.dumps(self.mind.s))     # a copy for the other thread
+
+        def apply(got):
+            if not got:
+                return
+            asked = [b["title"] for b in got if b["why"] == "asked for"]
+            new = [b["title"] for b in got if b["why"] != "asked for"]
+            if asked:
+                self.mind.event("the books I wanted arrived: " + ", ".join(f"'{t}'" for t in asked), "read")
+            if new:
+                self.mind.event("new books turned up on the shelf: " + ", ".join(f"'{t}'" for t in new), "read")
+            self.mind.add_interest("reading", 0.02)
+            self.library._scanned = 0                     # look at the shelf again now
+            self.notice(f"{len(got)} new books on the shelf: " + ", ".join(b["title"] for b in got), 10)
+
+        def fail(e):
+            print(f"library feed: {e}")                   # no internet today: try again next wake
+        job = Job("feed", lambda brain: feed.deliver(state, today), apply, fail)
+        self.busy.add(job.name)
+
+        def run():
+            try:
+                self.results.put((job, job.work(None), None))
+            except Exception as e:
+                self.results.put((job, None, e))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _go_to_bed(self):
+        self.body.go_to_bed()
+        s = self.mind.s
+        today = self.clock.now().date().isoformat()
+        if s["last_awake_day"] == today and s["last_sleep_day"] != today:
+            self._queue_nightly(today)
+
+    # ---------- per-frame ----------
+    def update(self, dt):
+        # 1. apply finished AI jobs
+        while not self.results.empty():
+            job, result, err = self.results.get()
+            self.busy.discard(job.name)
+            if not self.busy:
+                self.status = ""
+            if err:
+                if job.on_error:
+                    job.on_error(err)
+                elif isinstance(err, OutOfBudget):
+                    self.notice("brain is tired (daily AI budget used): running on instinct", 8)
+                else:
+                    self.notice(f"brain hiccup: {err}", 8)
+            else:
+                try:
+                    job.apply(result)
+                except Exception as e:
+                    self.notice(f"couldn't make sense of that thought: {e}")
+
+        # 2. schedule
+        awake = self.awake_time()
+        if awake and (self.body.asleep_for_night or self.wake_pending):
+            self.wake_pending = True
+            self._wake_up()
+        elif not awake and not self.body.asleep_for_night:
+            self._go_to_bed()
+
+        # 3. time passes for mind and body
+        dt_min = dt * self.clock.speed / 60
+        self.mind.live(dt_min, self.world.weather, self.clock.now().hour,
+                       busy=self.body.busy_working, asleep=self.body.asleep_for_night or self.body.pose == "sleep")
+        self.body.update(dt, self.clock)
+
+        # 4. occasional new things to find
+        if awake and random.random() < dt / 600:
+            self.world.spawn_forage(1)
+
+        # 5. AI steering
+        if awake and not self.body.asleep_for_night and self.mind.s["name"]:
+            if time.time() >= self.next_think:
+                self._think()
+            if self.body.wants_create:
+                self.body.wants_create = False
+                self._create()
+            if self.body.wants_read:
+                book_id, self.body.wants_read = self.body.wants_read, None
+                self._research(book_id)
+        self.body.reads_left = config.MAX_READS_PER_DAY - self.daily()["reads"]
+        self.body.creations_left = self.creation_allowance() - self.daily()["creations"]
+        if awake and not self.body.asleep_for_night and self.mind.s["name"]:
+            self._ask_for_project_parts()
+
+        if time.time() - self.last_save > 30:
+            self.save()
+
+    def save(self):
+        self.mind.save()
+        self.world.save()
+        self.last_save = time.time()
+
+    def seconds_left_today(self):
+        now = self.clock.now()
+        end = now.replace(hour=config.SLEEP_HOUR, minute=0, second=0)
+        return max(600, (end - now).total_seconds() / self.clock.speed)
+
+    # ---------- AI jobs ----------
+    def today(self):
+        return self.clock.now().date().isoformat()
+
+    def daily(self):
+        return self.mind.daily(self.world.d.get("day") or self.today())
+
+    def _self(self):
+        world = self.world.describe(self.clock) + " " + self.library.describe()
+        reads = sorted(self.mind.s["reading"].values(), key=lambda r: r.get("last", 0))[-3:]
+        if reads:
+            world += "\nThings you've learned from books: " + " ".join(
+                f"('{r['title']}') {r['takeaway']}" for r in reads if r.get("takeaway"))
+        if self.mind.s["knowledge"]:
+            world += "\nYour own research findings: " + " ".join(self.mind.s["knowledge"][-3:])
+        craft = crafting.describe(self.world, self.mind)
+        if craft:
+            world += "\n" + craft
+        reqs = self.mind.open_requests()
+        if reqs:
+            world += "\nYou've asked Aaron for: " + ", ".join(f"{r['qty']} {r['item']}" for r in reqs) + "."
+        return self.mind.describe(world)
+
+    # ---------- asking Aaron for things ----------
+    def request(self, item, qty=1, reason=""):
+        item = str(item or "").lower().strip().strip(".")[:30]
+        try:
+            qty = max(1, min(5, int(qty)))
+        except (TypeError, ValueError):
+            qty = 1
+        d = self.daily()
+        if not item or d["requests"] >= config.MAX_REQUESTS_PER_DAY:
+            return False
+        if any(r["item"] == item for r in self.mind.open_requests()):
+            return False
+        reason = str(reason or "").strip()[:80]
+        self.mind.s["requests"] = (self.mind.s["requests"] + [
+            {"item": item, "qty": qty, "reason": reason, "day": self.today(), "status": "open"}])[-30:]
+        d["requests"] += 1
+        self.mind.event(f"asked Aaron for {qty} {item}" + (f" ({reason})" if reason else ""), "request")
+        self.body.say(f"Aaron, could you bring me {qty} {item}?" + (f" {reason}" if reason else ""), "say")
+        self.notice(f"{self.mind.s['name']} asks for {qty} {item}" + (f": {reason}" if reason else "")
+                    + "  (tap Gift)", 10)
+        return True
+
+    def _ask_for_project_parts(self):
+        proj = crafting.get(self.mind.s.get("project"))
+        if not proj or random.random() > 0.01:       # don't nag every frame
+            return
+        for item, n in crafting.missing(proj, self.world).items():
+            if not crafting.gatherable(item):
+                self.request(item, n, f"It's for my {proj['name']}.")
+                break
+
+    def _lapse_requests(self, today):
+        for r in self.mind.open_requests():
+            try:
+                age = (today - datetime.fromisoformat(r["day"]).date()).days
+            except (TypeError, ValueError):
+                age = 99
+            if age > config.REQUEST_DAYS + 2:             # +2 for the weekend
+                r["status"] = "lapsed"
+                self.mind.nudge(happiness=-0.08, grumpiness=0.08)
+                self.mind.event(f"Aaron never brought me the {r['item']} I asked for", "request")
+                proj = crafting.get(self.mind.s.get("project"))
+                if proj and r["item"] in proj["materials"]:
+                    self.mind.s["project"] = None
+                    self.mind.event(f"gave up on building a {proj['name']}")
+
+    def _research(self, book_id):
+        book = self.library.get(book_id)
+        if not book or self.daily()["reads"] >= config.MAX_READS_PER_DAY:
+            return
+        self.daily()["reads"] += 1
+        past = self.mind.s["reading"].get(book.id)
+        history = (f" You've read it before; last time you took away: \"{past['takeaway']}\""
+                   if past and past.get("takeaway") else "")
+        if book.too_long:
+            history += " (The book goes on, but you only got this far.)"
+        prompt = RESEARCH.format(persona=PERSONA, self=self._self(), label=book.label(), history=history,
+                                 text=book.text)
+
+        def work(brain):
+            return brain.think("quick", prompt, [{"role": "user", "content": "What do you make of it?"}])
+
+        def apply(d):
+            self.mind.apply(d, max_shift=0.12)
+            takeaway = str(d.get("takeaway") or "").strip()[:200]
+            rec = self.mind.s["reading"].setdefault(book.id, {"title": book.title, "times": 0})
+            rec.update(title=book.title, times=rec.get("times", 0) + 1, last=time.time(), tags=book.tags)
+            if takeaway:
+                rec["takeaway"] = takeaway
+            want = (self.mind.s.get("want_to_read") or "").lower()
+            if want and any(want in t or t in want for t in book.tags + [book.title.lower()]):
+                self.mind.s["want_to_read"] = None
+            for t in book.tags[:3]:                       # it grows fond of what it studies
+                if self.mind.likes(t) > -0.2:
+                    self.mind.add_opinion(t, "like", 0.15)
+                    self.mind.add_interest(t, 0.06)
+            self.mind.add_interest("reading", 0.03)
+            self.mind.practice("research", 2)
+            self.mind.event(f"read '{book.title}'" + (f" and learned: {takeaway}" if takeaway else ""), "read")
+            q = d.get("question")
+            if isinstance(q, str) and q.strip() and q.lower() not in ("null", "none"):
+                self.mind.event(f"wondered: {q.strip()[:120]}")
+            say = str(d.get("say") or "").strip()
+            thought = str(d.get("thought") or "").strip()
+            if say:
+                self.body.say(say, "say")
+                self.mind.add_chat("assistant", say)
+            elif thought:
+                self.body.say(thought, "think")
+            self.body.emote_("!")
+
+        def fail(e):
+            self.daily()["reads"] -= 1
+            if not isinstance(e, OutOfBudget):
+                self.notice(f"couldn't concentrate on the book: {e}")
+        self.submit(Job("research", work, apply, fail), "reading...")
+
+    def _think(self):
+        self.next_think = time.time() + self.brain.think_interval(self.seconds_left_today())
+        if self.recent_events_seen > len(self.mind.s["today"]):   # day was condensed by sleep
+            self.recent_events_seen = 0
+        events = self.mind.s["today"][self.recent_events_seen:]
+        self.recent_events_seen = len(self.mind.s["today"])
+        recent = "\n".join("- " + e["text"] for e in events[-8:]) or "- nothing much"
+        m = self.mind
+        rate = "rarely" if m.has("recluse") else "often" if m.has("chatterbox") else "now and then, when you really want to"
+        left = config.MAX_REQUESTS_PER_DAY - self.daily()["requests"]
+        prompt = THINK.format(persona=PERSONA, self=self._self(), recent=recent, say_rate=rate, requests_left=left,
+                              crops=", ".join(sorted({k[:-6] for k in self.world.inventory if k.endswith(' seeds')}))
+                              or "no seeds")
+
+        def work(brain):
+            return brain.think("quick", prompt, [{"role": "user", "content": "What's on your mind?"}], wait=False)
+
+        def apply(d):
+            self.mind.apply(d, max_shift=0.12)
+            focus = d.get("focus")
+            if isinstance(d.get("read"), str) and d["read"].strip().lower() not in ("", "null", "none"):
+                self.mind.s["want_to_read"] = d["read"].strip()[:60]
+            if focus in FOCUSES:
+                self.body.focus, self.body.focus_until = focus, time.time() + 600
+            if isinstance(d.get("plant"), str):
+                self.body.want_plant = d["plant"].lower().strip()
+            proj = crafting.get(d.get("build")) if isinstance(d.get("build"), str) else None
+            if proj and not self.mind.s.get("project") and proj in crafting.known(self.mind) \
+                    and self.world.count_made(proj["name"]) < proj["max"]:
+                self.mind.s["project"] = proj["name"]
+                self.mind.event(f"decided to build a {proj['name']}", "plan")
+            req = d.get("request")
+            if isinstance(req, dict) and req.get("item"):
+                self.request(req["item"], req.get("qty", 1), req.get("reason", ""))
+            say = str(d.get("say") or "").strip()
+            thought = str(d.get("thought") or "").strip()
+            if say:
+                self.body.say(say, "say")
+                self.mind.add_chat("assistant", say)
+            elif thought:
+                self.body.say(thought, "think")
+            if thought:
+                self.mind.journal("thought", thought)
+
+        def fail(e):
+            if not isinstance(e, OutOfBudget):
+                self.notice(f"brain hiccup: {e}")
+        self.submit(Job("think", work, apply, fail))
+
+    def chat(self, text):
+        m = self.mind
+        note = ""
+        quiet = (time.time() - m.s["last_interaction"]) / 60
+        if self.body.pose in ("sleep",) or self.body.asleep_for_night:
+            note = " You were asleep and he just woke you."
+            m.nudge(grumpiness=0.15)
+        elif quiet > config.LONELY_AFTER_MINUTES:
+            note = f" He hasn't spoken to you for {quiet:.0f} minutes."
+        m.s["last_interaction"] = time.time()
+        m.nudge(happiness=0.03)
+        m.add_chat("user", text)
+        m.event(f"Aaron said: {text[:100]}")
+        prompt = CHAT.format(persona=PERSONA, self=self._self(), note=note)
+        history = list(m.s["chat"])
+
+        def work(brain):
+            return brain.think("voice", prompt, history)
+
+        def apply(d):
+            reply = str(d.get("reply") or "...").strip()
+            self.mind.apply(d)
+            self.mind.add_chat("assistant", reply)
+            self.mind.event(f"I told Aaron: {reply[:100]}")
+            if d.get("focus") in FOCUSES:
+                self.body.focus, self.body.focus_until = d["focus"], time.time() + 600
+            self.body.say(reply, "say")
+
+        if not self.submit(Job("chat", work, apply), "listening..."):
+            self.notice("one thing at a time! (still answering)")
+        self.body.emote_("?")
+
+    def creation_allowance(self):
+        m = self.mind
+        great = (m.mood["happiness"] > 0.65 and m.mood["energy"] > 0.35) or m.has("artist")
+        return min(config.MAX_CREATIONS_PER_DAY, 2 + (1 if great else 0))
+
+    def _create(self):
+        m, d = self.mind, self.daily()
+        if d["creations"] >= self.creation_allowance():
+            self.body.say("Nah. Not feeling creative.", "think")
+            return
+        # art or research? depends on what it's into and what it has to work with
+        material = [f"- from '{r['title']}': {r['takeaway']}" for r in
+                    sorted(m.s["reading"].values(), key=lambda r: r.get("last", 0))[-4:] if r.get("takeaway")]
+        material += [f"- your earlier finding: {k}" for k in m.s["knowledge"][-3:]]
+        material += [f"- today: {e['text']}" for e in m.s["today"][-6:]]
+        art_w = 0.5 + m.interest("art") + 0.15 * m.level("art") + 0.4 * m.mood["happiness"]
+        res_w = (0.3 + m.interest("reading") + m.interest("research") + 0.15 * m.level("research")
+                 + 0.5 * m.mood["curiosity"]) if len(material) > 6 or m.s["reading"] else 0
+        research = random.random() < res_w / (art_w + res_w)
+        skill = "research" if research else "art"
+        # how much it puts into it: mood, skill and interest set the size
+        mood = max(0.0, (m.mood["happiness"] + m.mood["curiosity"] + m.mood["energy"]) / 3 - 0.4 * m.mood["grumpiness"])
+        words = int(max(25, min(220, 25 + 22 * m.level(skill) + 90 * mood + 60 * m.interest(skill if research else "art"))))
+        max_tokens = 450 + words * 3                     # room for the model's own thinking, plus the words
+        lvl = m.level(skill)
+        note = " (a beginner: keep it simple)" if lvl == 0 else " (getting good)" if lvl >= 3 else ""
+        if research:
+            prompt = CREATE_RESEARCH.format(persona=PERSONA, self=self._self(), material="\n".join(material),
+                                            skill=lvl, skill_note=note, words=words)
+        else:
+            prompt = CREATE_ART.format(persona=PERSONA, self=self._self(), skill=lvl, skill_note=note, words=words)
+        d["creations"] += 1
+
+        def work(brain):
+            return brain.think("voice", prompt, [{"role": "user", "content": "Make something."}],
+                               max_tokens=max_tokens)
+
+        def apply(r):
+            content = str(r.get("content") or "").rstrip()
+            if not content:
+                return
+            kind = str(r.get("kind") or ("study" if research else "thing"))[:14]
+            title = str(r.get("title") or "untitled")[:50]
+            topic = str(r.get("topic") or "").strip()[:30]
+            config.CREATIONS_DIR.mkdir(parents=True, exist_ok=True)
+            safe = "".join(ch if ch.isalnum() else "_" for ch in title.lower())[:30].strip("_") or "untitled"
+            folder = config.CREATIONS_DIR / ("research" if research else "")
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{datetime.now():%Y%m%d_%H%M}_{kind.replace(' ', '_')}_{safe}.txt"
+            path.write_text(f"{title}\n({kind} by {m.s['name']}, {datetime.now():%d %b %Y}"
+                            f"{', on ' + topic if topic else ''})\n\n{content}\n"
+                            + (f"\nFinding: {r['finding']}\n" if research and r.get("finding") else ""),
+                            encoding="utf-8")
+            m.s["creations"] = (m.s["creations"] + [{"t": time.time(), "kind": kind, "title": title, "topic": topic,
+                                                     "file": str(path.relative_to(config.CREATIONS_DIR))}])[-100:]
+            m.practice(skill, 5)
+            m.add_interest("research" if research else "art", 0.05)
+            if topic:
+                m.add_interest(topic, 0.08)
+            if research and isinstance(r.get("finding"), str) and r["finding"].strip():
+                m.s["knowledge"] = (m.s["knowledge"] + [r["finding"].strip()[:200]])[-20:]
+            m.nudge(happiness=0.08)
+            m.event(f"made a {kind} called '{title}'" + (f" about {topic}" if topic else ""), "created")
+            self.latest_creation = (kind, title, content)
+            self.body.say(f"I made a {kind}! \"{title}\"", "say")
+            self.body.emote_("♪")
+
+        def fail(e):
+            d["creations"] -= 1
+            if not isinstance(e, OutOfBudget):
+                self.notice(f"brain hiccup: {e}")
+
+        self.submit(Job("create", work, apply, fail), "making something...")
+
+    # ---------- things Aaron can do ----------
+    def pat(self):
+        m = self.mind
+        m.s["last_interaction"] = time.time()
+        if self.body.pose == "sleep":
+            m.nudge(grumpiness=0.1)
+            self.body.say("Mmmf. Sleeping.", "say", 3)
+            return
+        if m.mood["grumpiness"] > 0.6:
+            m.nudge(grumpiness=-0.04)
+            self.body.say(random.choice(["Hmph.", "Not now.", "...fine."]), "say", 3)
+        else:
+            m.nudge(happiness=0.05, grumpiness=-0.03)
+            self.body.emote_("♥")
+        if random.random() < 0.3:
+            m.event("Aaron gave me a pat")
+
+    GIFTS = ["shiny pebble", "strawberry seeds", "pumpkin seeds", "blueberry seeds", "a tiny hat",
+             "a marble", "string", "a ribbon", "sunflower seeds", "a seashell", "glass jar"]
+
+    def gift(self, item=None, qty=1):
+        from world import MAX_MAILBOX
+        if len(self.world.d["mailbox"]) >= MAX_MAILBOX:
+            self.notice("The mailbox is full. Let it collect what's there first.")
+            return False
+        item = item or random.choice(self.GIFTS)
+        self.world.d["mailbox"].append({"item": item, "qty": qty})
+        self.notice(f"You left {qty} {item} in the mailbox" if qty > 1 else f"You left {item} in the mailbox")
+        self.mind.s["last_interaction"] = time.time()
+        return True
