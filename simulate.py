@@ -22,11 +22,13 @@ balance targets below, and any problems (errors, bad replies).
   --sim-dir PATH     where to keep the simulated life (default: a new temporary folder)
   --compare          run three lives at once (seed away, seed+1 away, seed with --you requests)
                      and check the targets that need more than one creature
+  --diversity        run eight lives at once (seeds seed..seed+7, half away, half --you requests)
+                     and check they grow into different characters (DIVERSITY targets)
 
 Balance targets (see TARGETS): over a run, no trait of its temperament sits at 0.95+ or
 0.05- for more than 3 nights; a typical day's happiness swings by at least 0.25; two
 creatures from different seeds end up different (temperaments 0.25+ apart in total, and
-not the same quirks); a creature whose requests are all ignored ends up grumpier (0.1+ on
+different in at least two of: habit quirks, passions, manner); a creature whose requests are all ignored ends up grumpier (0.1+ on
 average while awake) than one whose requests you mostly grant. 28 days (four weeks) is the usual test.
 
 The offline brain's thoughts are canned and silly, so this checks behaviour and pacing
@@ -46,16 +48,19 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import config
+from mind import HABIT_QUIRKS
 from world import Clock
 
 # Noted as it lives: day -> per-activity feelings and dull counts (just before it sleeps),
 # day -> {mood key: (low, high)} and day -> {mood key: [sum, samples]} while awake,
 # and [(day, temperament)] after each night's sleep.
 _feel, _dull, _range, _mean, _temper = {}, {}, {}, {}, []
+_birth = {}                  # its temperament when the run started
 TRAITS = ["happiness", "grumpiness", "silliness", "curiosity"]      # temperament minus energy
 TARGETS = {"pinned_nights": 3, "pinned_edge": 0.05, "happiness_swing": 0.25,
            "distinct": 0.25, "ignored_grumpier": 0.1}
 YOU = ("away", "requests", "attentive")
+DIVERSITY = {"manners_at_least": 4, "same_manner_at_most": 3, "habit_quirks_at_least": 4}
 GRANT_CHANCE = 0.7           # with --you requests: how likely each open request is to be granted
 DAY_STEP = 0.25      # seconds of pretend time per update while it's up and about
 NIGHT_STEP = 60.0    # while it's asleep and nothing is waiting on the brain
@@ -106,13 +111,93 @@ def _row(life, day_iso):
             f"  time:      {top}   (minutes, how it felt -1..1)\n"
             f"  got dull:  {', '.join(f'{k} x{n}' for k, n in sorted(dull.items(), key=lambda kv: -kv[1])) or 'nothing'}\n"
             f"  skills:    {skills}\n"
-            f"  quirks:    {', '.join(s['quirks']) or 'none'}   traits: {len(s['traits'])}\n"
+            f"  quirks:    {', '.join(s['quirks']) or 'none'}   passions: {', '.join(s.get('passions', [])) or 'none'}"
+            f"   manner: {life.mind.manner()}   traits: {len(s['traits'])}\n"
             f"  interests: {interests or 'none'}\n"
             f"  built:     {', '.join(made) or 'nothing'}" + (f"   project: {s['project']}" if s.get("project") else "") + "\n"
+            f"  knows:     {', '.join(s.get('recipes_known', [])) or 'nothing yet'}\n"
             f"  requests:  {', '.join(f'{n} {k}' for k, n in reqs.items()) or 'none'}   "
             f"creations: {len(s['creations'])}   books read: {len(s['reading'])}   crops: {len(w.get('crops', []))}\n"
             f"  mood:      {mood}   (lowest-highest while awake)\n"
             f"  temper:    {temper}   (its baseline personality)")
+
+
+def _distance(a, b):
+    return sum(abs(a[k] - b[k]) for k in TRAITS)
+
+
+def _mean_pairwise(temps):
+    pairs = [(i, j) for i in range(len(temps)) for j in range(i + 1, len(temps))]
+    return sum(_distance(temps[i], temps[j]) for i, j in pairs) / max(1, len(pairs))
+
+
+def _launch(root, days, specs):
+    """Run several simulations in parallel processes; returns their summaries (or None).
+    specs: (seed, you) or (seed, you, manner)."""
+    procs = []
+    for i, (s, you, *manner) in enumerate(specs):
+        cmd = [sys.executable, str(config.BASE_DIR / "main.py"), "--simulate", str(days), "--seed", str(s),
+               "--you", you, "--sim-dir", str(root / f"run{i}"), "--sim-summary", str(root / f"run{i}.json")]
+        if manner:
+            cmd += ["--sim-manner", manner[0]]
+        out = open(root / f"run{i}.txt", "w")
+        procs.append((subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT), out))
+    for proc, out in procs:
+        proc.wait()
+        out.close()
+    results = []
+    for i in range(len(specs)):
+        try:
+            results.append(json.loads((root / f"run{i}.json").read_text()))
+        except (OSError, ValueError):
+            print(f"  run {i} didn't finish; see {root / f'run{i}.txt'}")
+            results.append(None)
+    return results
+
+
+def diversity(days=28, seed=1, n=8):
+    """Eight lives side by side: do they grow into different characters?"""
+    root = Path(tempfile.mkdtemp(prefix="desk_companion_diversity_"))
+    from mind import ARCHETYPES
+    manners = list(ARCHETYPES)
+    specs = [(seed + i, "requests" if i % 2 else "away", manners[i % len(manners)]) for i in range(n)]
+    print(f"Simulating {days} days for {n} creatures at once (seeds {seed}-{seed + n - 1}, every other one "
+          f"with you granting most requests). Each hatches with a manner in turn, so the test is whether\n"
+          f"they stay different, not how the dice fell. Lives and reports in {root}")
+    began = time.perf_counter()
+    results = _launch(root, days, specs)
+    if any(r is None for r in results):
+        return False
+    print(f"\nAfter {days} days ({time.perf_counter() - began:.0f}s):")
+    print(f"  {'seed':>4} {'you':<9} " + " ".join(f"{k[:5]:>5}" for k in TRAITS)
+          + "  manner (patch)              habit quirks; passions")
+    for (s, you, _), r in zip(specs, results):
+        patch = f" ({r['manner_patch']})" if r.get("manner_patch") else ""
+        habits = [q for q in r["quirks"] if q in HABIT_QUIRKS.values()]
+        print(f"  {s:>4} {you:<9} " + " ".join(f"{r['temperament'][k]:5.2f}" for k in TRAITS)
+              + f"  {(r['manner'] + patch):<28} {', '.join(habits) or 'none'}; {', '.join(r['passions']) or 'none'}")
+    manners = {}
+    for r in results:
+        manners[r["manner"]] = manners.get(r["manner"], 0) + 1
+    habits = {q for r in results for q in r["quirks"] if q in HABIT_QUIRKS.values()}
+    start = _mean_pairwise([r["birth"] for r in results])
+    end = _mean_pairwise([r["temperament"] for r in results])
+    stuck = [str(s) for (s, *_), r in zip(specs, results) if max(r["pinned_nights"].values()) > TARGETS["pinned_nights"]]
+    checks = [
+        (len(manners) >= DIVERSITY["manners_at_least"] and max(manners.values()) <= DIVERSITY["same_manner_at_most"],
+         f"manners: {', '.join(f'{k} {v}' for k, v in sorted(manners.items(), key=lambda kv: -kv[1]))} "
+         f"(want {DIVERSITY['manners_at_least']}+ kinds, none on more than {DIVERSITY['same_manner_at_most']})"),
+        (len(habits) >= DIVERSITY["habit_quirks_at_least"],
+         f"habit quirks between them: {', '.join(sorted(habits)) or 'none'} (want {DIVERSITY['habit_quirks_at_least']}+)"),
+        (end >= start, f"personalities spread out: {start:.2f} apart on average at birth, {end:.2f} at the end"),
+        (not stuck, "no trait stuck at an edge" + (f" (stuck: seeds {', '.join(stuck)})" if stuck else "")),
+    ]
+    print("\nDiversity targets:")
+    for ok, text in checks:
+        print(f"  {_mark(ok)} {text}")
+    passed = sum(ok for ok, _ in checks)
+    print(f"{passed} of {len(checks)} met.")
+    return passed == len(checks)
 
 
 def _summary(life, you, seed):
@@ -127,6 +212,9 @@ def _summary(life, you, seed):
             "temperament": {k: s["temperament"][k] for k in TRAITS},
             "first_temperament": dict(_temper[0][1]) if _temper else None,
             "nightly": [[d, t] for d, t in _temper], "quirks": sorted(s["quirks"]),
+            "passions": list(s.get("passions", [])), "manner": life.mind.manner(),
+            "manner_patch": s.get("manner_patch"), "core": dict(s.get("core", {})), "birth": _birth,
+            "recipes_known": list(s.get("recipes_known", [])),
             "pinned_nights": pinned, "happiness_swing": statistics.median(swings) if swings else 0.0,
             "grumpiness_awake": statistics.mean(grump) if grump else 0.0}
 
@@ -176,10 +264,11 @@ def compare(days=28, seed=1):
             return False
 
     print(f"\nAfter {days} days ({time.perf_counter() - began:.0f}s):")
-    print(f"  {'':<18} " + " ".join(f"{k[:5]:>5}" for k in TRAITS) + "   grumpy  swing  quirks")
+    print(f"  {'':<20} " + " ".join(f"{k[:5]:>5}" for k in TRAITS) + "   grumpy  swing  manner      quirks; passions")
     for label, sm in results:
-        print(f"  {label:<18} " + " ".join(f"{sm['temperament'][k]:5.2f}" for k in TRAITS)
-              + f"   {sm['grumpiness_awake']:6.2f}  {sm['happiness_swing']:5.2f}  {', '.join(sm['quirks']) or 'none'}")
+        print(f"  {label:<20} " + " ".join(f"{sm['temperament'][k]:5.2f}" for k in TRAITS)
+              + f"   {sm['grumpiness_awake']:6.2f}  {sm['happiness_swing']:5.2f}  {sm['manner']:<11} "
+              + f"{', '.join(sm['quirks']) or 'none'}; {', '.join(sm['passions']) or 'none'}")
     print("  (temperament at the end; grumpy = average grumpiness while awake; swing = typical day's happiness range)")
 
     (_, a), (_, b), (_, near) = results
@@ -194,9 +283,12 @@ def compare(days=28, seed=1):
         checks.append((sm["happiness_swing"] >= TARGETS["happiness_swing"],
                        f"{label}: typical day's happiness swings {TARGETS['happiness_swing']}+ "
                        f"(median {sm['happiness_swing']:.2f})"))
-    checks.append((distance >= TARGETS["distinct"] and a["quirks"] != b["quirks"],
-                   f"two seeds end up different: temperaments {distance:.2f} apart (want {TARGETS['distinct']}+)"
-                   + (", same quirks" if a["quirks"] == b["quirks"] else ", different quirks")))
+    habit = lambda sm: sorted(q for q in sm["quirks"] if q in HABIT_QUIRKS.values())
+    differ = [name for name, x, y in (("habit quirks", habit(a), habit(b)), ("passions", a["passions"], b["passions"]),
+                                      ("manner", a["manner"], b["manner"])) if x != y]
+    checks.append((distance >= TARGETS["distinct"] and len(differ) >= 2,
+                   f"two seeds end up different: temperaments {distance:.2f} apart (want {TARGETS['distinct']}+), "
+                   f"differ in {', '.join(differ) or 'nothing'} (want 2 of habit quirks, passions, manner)"))
     lonelier = a["grumpiness_awake"] - near["grumpiness_awake"]
     checks.append((lonelier >= TARGETS["ignored_grumpier"],
                    f"ignored, it's grumpier than when its requests are granted: by {lonelier:+.2f} "
@@ -209,7 +301,7 @@ def compare(days=28, seed=1):
     return passed == len(checks)
 
 
-def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_path=None):
+def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_path=None, manner=None):
     if seed is not None:
         random.seed(seed)
     root = Path(sim_dir) if sim_dir else Path(tempfile.mkdtemp(prefix="desk_companion_sim_"))
@@ -231,7 +323,17 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
     from life import Life
 
     problems = []
-    life = Life(OfflineBrain(delay=0), SimClock(pretend), threaded=False)
+    brain = OfflineBrain(delay=0, think_every=(150, 450))     # about a real model's pace
+    life = Life(brain, SimClock(pretend), threaded=False)
+    brain.mind = life.mind                                     # so its answers fit this creature
+    if manner and not from_save:                               # hatch it as this manner (--diversity)
+        from mind import ARCHETYPES
+        s = life.mind.s
+        s["temperament"].update({k: round(random.uniform(*r), 2) for k, r in ARCHETYPES[manner].items()})
+        s["mood"].update({k: v for k, v in s["temperament"].items() if k != "energy"})
+        s["core"] = {k: v for k, v in s["temperament"].items() if k != "energy"}
+        s["manner"] = manner
+    _birth.update({k: life.mind.s["temperament"][k] for k in TRAITS})
     notice = life.notice
 
     def watch(text, secs=6):

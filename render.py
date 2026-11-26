@@ -86,7 +86,7 @@ class Renderer:
         self.rain = [(random.uniform(0, SW), random.uniform(0, SH)) for _ in range(90)]
         self.buttons = {}        # name -> rect, for touch
         self.typing = None       # current chat text, or None
-        self.panel = 0           # 0 closed, 1 = its self, 2 = its things
+        self.panel = 0           # 0 closed, 1 = its self, 2 = its things, 3 = its discoveries
         self.gift_menu = False
         self.dragging = None     # a build/decoration being moved by touch
         self.drag_pos = (0, 0)
@@ -650,6 +650,19 @@ class Renderer:
         px, py = int(body.x * T + T / 2), int(body.y * T + T / 2)
         if not (pose == "sleep" and (round(body.x), round(body.y)) == tuple(BED)):
             shadow(self.screen, (px - 15, py + 11, 30, 8), 70)
+        fx = body.effect["kind"] if body.effect else None       # a potion's effect (potions.py)
+        if fx == "float":
+            py -= int(8 + math.sin(body.anim * 2) * 2)
+        elif fx == "bounce" and pose == "walk":
+            bob = abs(math.sin(body.anim * 7)) * 10
+        elif fx == "jelly":
+            px += int(math.sin(body.anim * 9) * 2)
+        if fx in ("glow", "bright"):
+            r = 26 if fx == "glow" else 36
+            halo = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+            for i in range(4):
+                pygame.draw.circle(halo, (255, 240, 150, 28 + i * 12), (r, r), r - i * r // 5)
+            self.screen.blit(halo, (px - r, py - r - 4))
         s = pygame.Surface((SPRITE, SPRITE), pygame.SRCALPHA)       # draw small, scale up
         cx, cy = SPRITE // 2, int(SPRITE // 2 + 4 - bob)
         f = body.facing if pose != "dance" else (1 if int(body.anim * 4) % 2 else -1)
@@ -664,6 +677,16 @@ class Renderer:
         cx, cy = px, py - 6
         if pose == "sleep" or (body.asleep_for_night and body.visible):
             self._zzz(cx + 12, cy - 22)
+        if fx == "hiccups":
+            for i in range(3):
+                ph = (body.anim * 0.7 + i / 3) % 1
+                bx, by = int(cx + 8 + math.sin(ph * 6 + i) * 5), int(cy - 14 - ph * 34)
+                pygame.draw.circle(self.screen, (200, 235, 255), (bx, by), 2 + i % 2, 1)
+        elif fx == "smoke":
+            for i in range(4):
+                ph = (body.anim * 0.9 + i / 4) % 1
+                g = int(150 - 60 * ph)
+                pygame.draw.circle(self.screen, (g, g, g), (int(cx - 6 + i * 4), int(cy - 16 - ph * 26)), int(3 + ph * 6))
         if body.carrying:
             pygame.draw.rect(self.screen, OUTLINE, (cx - 7, cy - 32, 14, 11), border_radius=2)
             pygame.draw.rect(self.screen, WOOD_L, (cx - 6, cy - 31, 12, 9), border_radius=2)
@@ -961,6 +984,8 @@ class Renderer:
             return
         if self.panel == 2:
             return self._things_panel(life)
+        if self.panel == 3:
+            return self._discoveries_panel(life)
         s, m = self.screen, life.mind.s
         surf = pygame.Surface((SW - 40, MAP_H * T - 40), pygame.SRCALPHA)
         surf.fill((25, 22, 32, 230))
@@ -1039,6 +1064,41 @@ class Renderer:
             line(f"Diary ({m['diary'][-1]['day']}):", col=(255, 220, 150))
             line(m["diary"][-1]["text"][:400], width=340)
 
+    def _discoveries_panel(self, life):
+        """Its recipe trees: what it has worked out, and ??? for what it hasn't yet."""
+        import crafting
+        import potions
+        s, mind = self.screen, life.mind
+        surf = pygame.Surface((SW - 40, MAP_H * T - 40), pygame.SRCALPHA)
+        surf.fill((25, 22, 32, 230))
+        s.blit(surf, (20, 20))
+        known = set(mind.s.get("recipes_known", []))
+        ready = {r["name"] for r in crafting.discoverable(mind)}
+        cols = {"building": (34, 30), "gathering": (420, 30), "alchemy": (420, 150)}
+        for tree, (x, y) in cols.items():
+            rs = [r for r in crafting.recipes() if r["tree"] == tree]
+            got = sum(r["name"] in known for r in rs)
+            head = f"{tree.title()}  (level {crafting.tree_level(mind, tree)}, {got} of {len(rs)} found)"
+            s.blit(self.font.render(head, True, (255, 220, 150)), (x, y))
+            y += self.font.get_height() + 2
+            for r in sorted(rs, key=lambda r: (r["level"], r["name"])):
+                if r["name"] in known:
+                    fx = potions.EFFECTS.get(r.get("potion"), (0, ""))[1] if r["place"] == "brew" else r["desc"]
+                    text, col = f"{r['name']}: {fx}", (180, 240, 180)
+                elif r["name"] in ready:
+                    text, col = f"???  ({r['hint']}ing might find it)", (250, 220, 120)
+                else:
+                    if crafting.tree_level(mind, r["tree"]) < r["level"]:
+                        why = f"needs {crafting.TREES[r['tree']]} level {r['level']}"
+                    else:
+                        why = "comes after the " + ", ".join(a for a in r["after"] if a not in known)
+                    text, col = f"???  ({why})", (150, 140, 160)
+                for l in self.wrap(text, self.small, 350)[:1]:
+                    s.blit(self.small.render(l, True, col), (x + 8, y))
+                    y += self.small.get_height() + 1
+        hint = self.small.render("Tap to close", True, (160, 150, 170))
+        s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
+
     def _things_panel(self, life):
         s, mind, w = self.screen, life.mind, life.world
         m = mind.s
@@ -1113,7 +1173,7 @@ class Renderer:
                  col=col, width=340)
         if not reqs:
             line("hasn't asked for anything yet")
-        hint = self.small.render("Tap to close  |  drag its things to move them", True, (160, 150, 170))
+        hint = self.small.render("Tap for its discoveries  |  drag its things to move them", True, (160, 150, 170))
         s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
 
     def _gift_menu(self, life):

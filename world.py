@@ -19,15 +19,20 @@ CROPS = {  # name: (workdays to ripen, colour of the ripe crop)
     "blueberry":  (5, (70, 90, 210)),
 }
 FORAGE = {
-    "spring": ["daffodil", "wild leek", "dandelion"],
+    "spring": ["daffodil", "wild leek", "dandelion", "mushroom"],
     "summer": ["wild berries", "sweet pea", "feather"],
-    "autumn": ["mushroom", "hazelnut", "red leaf"],
-    "winter": ["winter root", "holly sprig", "icicle"],
+    "autumn": ["mushroom", "mushroom", "hazelnut", "red leaf"],
+    "winter": ["winter root", "holly sprig", "icicle", "mushroom"],
     "any":    ["shiny pebble", "snail shell", "lost button", "feather", "stone", "stone", "twig"],
 }
 FOOD = set(CROPS) | {"wild berries", "hazelnut", "mushroom", "wild leek", "winter root"}
-# Building materials it can find itself, and where (see creature._plan_gather).
-GATHERABLE = {"wood": "tree", "twig": "ground", "stone": "ground", "reed": "pond", "clay": "pond", "straw": "meadow"}
+# Building materials it can find itself, and where (see creature._plan_gather). Tools make
+# them easier: an axe for wood, a pickaxe for stone, a spade for clay; pond water needs a flask.
+GATHERABLE = {"wood": "tree", "twig": "ground", "stone": "ground", "reed": "pond", "clay": "pond", "straw": "meadow",
+              "moss": "bark", "pond water": "pond"}
+# Foraging a mushroom sometimes turns up an odd one instead: not for eating, for alchemy.
+UNUSUAL = ["glowcap", "puffball", "wobblecap", "moon mushroom"]
+UNUSUAL_CHANCE = 0.08        # + 0.02 per foraging level
 
 # --- carrying ---------------------------------------------------------------
 POCKET_SLOTS, POCKET_STACK = 6, 10     # different kinds of thing it can carry, and how many of each
@@ -408,9 +413,11 @@ class World:
         spots = [(x, y) for y in range(5, H - 1) for x in range(1, 9)
                  if self.ground(x, y) == "grass" and self.walkable(x, y)
                  and (x, y) not in [tuple(f) for f in self.d["flowers"]] and (x, y) not in SPOTS.values()]
-        if not spots:
+        random.shuffle(spots)
+        spot = next((p for p in spots[:15] if self._reachable_after(p)), None)   # never wall anything off
+        if not spot:
             return None
-        x, y = random.choice(spots)
+        x, y = spot
         self.d["decor"].append({"x": x, "y": y, "kind": kind, "title": title[:40]})
         self.d["decor"] = self.d["decor"][-12:]
         self._walk = None
@@ -418,12 +425,15 @@ class World:
 
     # ---------- building ----------
     def _reachable_after(self, tile):
-        """Would blocking `tile` cut off any important place?"""
+        """Would blocking `tile` cut off any important place, or the creature itself?"""
+        pos = tuple(self.d.get("pos") or DOOR)
+        if tuple(tile) == pos:
+            return False
         self.d["builds"].append({"x": tile[0], "y": tile[1], "kind": "_probe"})
         self._walk = None
         try:
             start = DOOR
-            ok = all(self.path(start, p) is not None for p in
+            ok = self.path(pos, DOOR) is not None and all(self.path(start, p) is not None for p in
                      list(SPOTS.values()) + list(INSIDE.values()) + [(x, y) for x, y in
                                                                      (tuple(map(int, k.split(","))) for k in self.d["crops"])])
         finally:

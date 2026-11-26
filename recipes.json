@@ -1,90 +1,140 @@
 [
   {
-    "name": "crate",
-    "desc": "a sturdy wooden crate for the house",
-    "need": "storage",
-    "materials": {"wood": 4, "stone": 1},
-    "skill": 0, "max": 2, "place": "house", "secs": 20,
-    "effect": "storage", "amount": 8
+    "name": "axe", "tree": "gathering", "level": 1, "hint": "tinker",
+    "desc": "a stone axe: proper logs from trees",
+    "need": "wood", "materials": {"wood": 2, "stone": 1},
+    "max": 1, "place": "tool", "secs": 15, "effect": "axe"
   },
   {
-    "name": "stool",
-    "desc": "a little stool by the pond",
-    "need": "somewhere to sit",
-    "materials": {"wood": 2, "twig": 2},
-    "skill": 0, "max": 1, "place": "pond", "secs": 12,
-    "effect": "seat"
+    "name": "pickaxe", "tree": "gathering", "level": 1, "hint": "tinker",
+    "desc": "a stone pickaxe: breaks up rock",
+    "need": "stone", "materials": {"wood": 2, "stone": 2},
+    "max": 1, "place": "tool", "secs": 15, "effect": "pickaxe"
   },
   {
-    "name": "scarecrow",
-    "desc": "keeps the crows off the crops",
-    "need": "crows",
-    "materials": {"wood": 3, "straw": 3},
-    "skill": 0, "max": 1, "place": "farm", "secs": 20,
-    "effect": "scarecrow"
+    "name": "spade", "tree": "gathering", "level": 1, "hint": "tinker",
+    "desc": "a spade: digs clay and plots in no time",
+    "need": "clay", "materials": {"wood": 2, "stone": 1},
+    "max": 1, "place": "tool", "secs": 15, "effect": "spade"
   },
   {
-    "name": "basket",
+    "name": "basket", "tree": "gathering", "level": 2, "hint": "tinker",
     "desc": "a woven basket, room for more things",
-    "need": "full pockets",
-    "materials": {"reed": 4, "straw": 2},
-    "skill": 1, "max": 1, "place": "tool", "secs": 18,
-    "effect": "pockets", "amount": 3
+    "need": "full pockets", "materials": {"reed": 4, "straw": 2},
+    "max": 1, "place": "tool", "secs": 18, "effect": "pockets", "amount": 3
+  },
+
+  {
+    "name": "stool", "tree": "building", "level": 0, "hint": "tinker",
+    "desc": "a little stool by the pond",
+    "need": "somewhere to sit", "materials": {"wood": 2, "twig": 2},
+    "max": 1, "place": "pond", "secs": 12, "effect": "seat"
   },
   {
-    "name": "watering can",
-    "desc": "waters crops twice as fast",
-    "need": "thirsty crops",
-    "materials": {"clay": 3, "twig": 1},
-    "skill": 1, "max": 1, "place": "tool", "secs": 15,
-    "effect": "watering_can"
+    "name": "crate", "tree": "building", "level": 0, "hint": "tinker",
+    "desc": "a sturdy wooden crate for the house",
+    "need": "storage", "materials": {"wood": 4, "stone": 1},
+    "max": 2, "place": "house", "secs": 20, "effect": "storage", "amount": 8
   },
   {
-    "name": "compost bin",
+    "name": "scarecrow", "tree": "building", "level": 0, "hint": "tinker",
+    "desc": "keeps the crows off the crops",
+    "need": "crows", "materials": {"wood": 3, "straw": 3},
+    "max": 1, "place": "farm", "secs": 20, "effect": "scarecrow"
+  },
+  {
+    "name": "compost bin", "tree": "building", "level": 1, "hint": "tinker", "after": ["crate"],
     "desc": "turns odds and ends into seeds overnight",
-    "need": "too much stuff",
-    "materials": {"wood": 3, "twig": 2},
-    "skill": 1, "max": 1, "place": "garden", "secs": 18,
-    "effect": "compost"
+    "need": "too much stuff", "materials": {"wood": 3, "twig": 2},
+    "max": 1, "place": "garden", "secs": 18, "effect": "compost"
   },
   {
-    "name": "bird feeder",
+    "name": "watering can", "tree": "building", "level": 1, "hint": "tinker",
+    "desc": "waters crops twice as fast",
+    "need": "thirsty crops", "materials": {"clay": 3, "twig": 1},
+    "max": 1, "place": "tool", "secs": 15, "effect": "watering_can"
+  },
+  {
+    "name": "bird feeder", "tree": "building", "level": 1, "hint": "read", "after": ["stool"],
     "desc": "birds come to visit",
-    "need": "company",
-    "materials": {"wood": 2, "string": 1, "hazelnut": 1},
-    "skill": 1, "max": 1, "place": "garden", "secs": 15,
-    "effect": "bird_feeder"
+    "need": "company", "materials": {"wood": 2, "string": 1, "hazelnut": 1},
+    "max": 1, "place": "garden", "secs": 15, "effect": "bird_feeder"
   },
   {
-    "name": "lantern",
+    "name": "lantern", "tree": "building", "level": 1, "hint": "tinker",
     "desc": "a warm light for dark evenings",
-    "need": "dark evenings",
-    "materials": {"glass jar": 1, "wood": 1},
-    "skill": 1, "max": 2, "place": "garden", "secs": 10,
-    "effect": "lantern"
+    "need": "dark evenings", "materials": {"glass jar": 1, "wood": 1},
+    "max": 2, "place": "garden", "secs": 10, "effect": "lantern"
   },
   {
-    "name": "wind chime",
+    "name": "wind chime", "tree": "building", "level": 2, "hint": "tinker", "after": ["bird feeder"],
     "desc": "tinkles in the breeze",
-    "need": "beauty",
-    "materials": {"twig": 2, "string": 1, "shiny pebble": 2},
-    "skill": 2, "max": 1, "place": "garden", "secs": 15,
-    "effect": "beauty"
+    "need": "beauty", "materials": {"twig": 2, "string": 1, "shiny pebble": 2},
+    "max": 1, "place": "garden", "secs": 15, "effect": "beauty"
   },
   {
-    "name": "sprinkler",
+    "name": "sprinkler", "tree": "building", "level": 3, "hint": "read", "after": ["watering can"],
     "desc": "waters the crops around it every morning",
-    "need": "thirsty crops",
-    "materials": {"clay": 2, "stone": 2, "copper pipe": 1},
-    "skill": 3, "max": 2, "place": "farm", "secs": 25,
-    "effect": "sprinkler"
+    "need": "thirsty crops", "materials": {"clay": 2, "stone": 2, "copper pipe": 1},
+    "max": 2, "place": "farm", "secs": 25, "effect": "sprinkler"
   },
   {
-    "name": "stone sculpture",
+    "name": "stone sculpture", "tree": "building", "level": 3, "hint": "tinker", "after": ["pickaxe"],
     "desc": "a sculpture of whatever it's obsessed with",
-    "need": "beauty",
-    "materials": {"stone": 5, "clay": 2},
-    "skill": 3, "max": 2, "place": "garden", "secs": 30,
-    "effect": "beauty"
+    "need": "beauty", "materials": {"stone": 5, "clay": 2},
+    "max": 2, "place": "garden", "secs": 30, "effect": "beauty"
+  },
+
+  {
+    "name": "clay flask", "tree": "alchemy", "level": 0, "hint": "tinker",
+    "desc": "a little flask for carrying pond water",
+    "need": "curiosity", "materials": {"clay": 2},
+    "max": 1, "place": "tool", "secs": 12, "effect": "flask"
+  },
+  {
+    "name": "mortar and pestle", "tree": "alchemy", "level": 0, "hint": "tinker", "after": ["clay flask"],
+    "desc": "for grinding odd things into brews, at the desk",
+    "need": "curiosity", "materials": {"stone": 2},
+    "max": 1, "place": "tool", "secs": 15, "effect": "mortar"
+  },
+  {
+    "name": "glow tonic", "tree": "alchemy", "level": 0, "hint": "experiment", "after": ["mortar and pestle"],
+    "desc": "makes it glow for an hour", "potion": "glow",
+    "materials": {"glowcap": 1, "pond water": 1}, "max": 3, "place": "brew", "secs": 12, "effect": "potion"
+  },
+  {
+    "name": "bubble hiccups", "tree": "alchemy", "level": 0, "hint": "experiment", "after": ["mortar and pestle"],
+    "desc": "hiccups bubbles for a while", "potion": "hiccups",
+    "materials": {"puffball": 1, "pond water": 1}, "max": 3, "place": "brew", "secs": 12, "effect": "potion"
+  },
+  {
+    "name": "jelly legs", "tree": "alchemy", "level": 1, "hint": "experiment", "after": ["mortar and pestle"],
+    "desc": "extra wobbly, can't walk straight", "potion": "jelly",
+    "materials": {"wobblecap": 1, "pond water": 1}, "max": 3, "place": "brew", "secs": 12, "effect": "potion"
+  },
+  {
+    "name": "blink", "tree": "alchemy", "level": 1, "hint": "experiment", "after": ["mortar and pestle"],
+    "desc": "vanishes and pops up at home, whether it meant to or not", "potion": "blink",
+    "materials": {"moon mushroom": 1, "pond water": 1}, "max": 3, "place": "brew", "secs": 12, "effect": "potion"
+  },
+  {
+    "name": "lantern draught", "tree": "alchemy", "level": 2, "hint": "experiment", "after": ["glow tonic"],
+    "desc": "glows bright for two hours", "potion": "bright",
+    "materials": {"glowcap": 1, "pond water": 1, "moss": 1}, "max": 3, "place": "brew", "secs": 15, "effect": "potion"
+  },
+  {
+    "name": "floaty draught", "tree": "alchemy", "level": 2, "hint": "experiment", "after": ["bubble hiccups"],
+    "desc": "hovers a little off the ground", "potion": "float",
+    "materials": {"puffball": 1, "pond water": 1, "moss": 1}, "max": 3, "place": "brew", "secs": 15, "effect": "potion"
+  },
+  {
+    "name": "bounce", "tree": "alchemy", "level": 2, "hint": "experiment", "after": ["jelly legs"],
+    "desc": "hops everywhere instead of walking", "potion": "bounce",
+    "materials": {"wobblecap": 1, "pond water": 1, "moss": 1}, "max": 3, "place": "brew", "secs": 15, "effect": "potion"
+  },
+  {
+    "name": "homing draught", "tree": "alchemy", "level": 2, "hint": "experiment", "after": ["blink"],
+    "desc": "blinks home on purpose, for once", "potion": "homing",
+    "materials": {"moon mushroom": 1, "pond water": 1, "moss": 1}, "max": 3, "place": "brew", "secs": 15, "effect": "potion"
   }
 ]

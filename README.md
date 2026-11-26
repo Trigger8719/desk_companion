@@ -53,7 +53,7 @@ interests and belongings · Ctrl+Q quits.
   tomorrow. If the Pi was off at 17:00, it catches up next time it starts.
 - **Weekend dream**: a dream built from its memories (saved in `creations/dreams/`),
   then an **evolution**: it can gain or lose a *quirk* (these change behaviour: e.g.
-  `green_thumb` farms more, `wanderer` explores, `artist` creates, `recluse` talks less),
+  `green_thumb` farms more, `bookworm` reads, `artist` creates, `recluse` talks less),
   shift temperament more deeply, compact its whole memory, and greet you about it.
 
 ## Growing up
@@ -61,15 +61,48 @@ interests and belongings · Ctrl+Q quits.
 It changes a lot over time, and mostly from what it actually does:
 
 - **Skills** (farming, foraging, building, art, research) level up with practice.
-  Building level unlocks recipes; art and research levels make its creations bigger.
+  Skill levels open up its recipe trees (below); art and research levels make its
+  creations bigger.
 - **Interests** (activities like building or reading, and subjects like bees or the moon)
   make it choose those things more. Every night they're condensed: old ones fade 15%,
   what the day was spent on moves the way it *felt* (see below), and the sleep model adds
   what the day sparked.
-- **Habits become quirks.** If something is one of its top two activities (by time spent)
-  on 3 of the last 5 days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming
-  → `green_thumb`...). A quirk whose activity it skips 4 days out of 5 fades away.
-  The weekend dream can still add or remove quirks on top of that.
+- **Habits become quirks.** Only things with substance count: farming, foraging, building,
+  reading, making things and eating. Wandering about, lounging at home, tidying and sitting
+  by the pond fill most of every creature's day on a small farm, so they'd make every
+  creature the same. If one of those is among its top two (3+ minutes) on 3 of the last 5
+  days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming →
+  `green_thumb`, foraging → `hoarder`, making things → `artist`, eating → `gourmand`). A habit
+  quirk whose activity it barely does 4 days out of 5 fades away. Other quirks (`dancer`,
+  `homebody`, `chatterbox`...) come at birth or from the weekend dream.
+- **Temperament shapes what it reaches for.** Curious creatures read and forage more,
+  playful ones make things and dance, serious ones build, incurious ones farm, grumpy ones
+  sulk at home or by the pond (from 0.4× to 1.6× as likely). Birth temperaments vary widely,
+  so creatures start out different.
+- **Interests compete.** They can't add up to more than 3, so taking up something new
+  pushes the others down. Filler (wandering, home, the pond) doesn't build interests.
+- **Passions.** A subject it learns about (from books, research, what it makes) that stays a
+  strong interest (0.4+) on 3 of 5 nights becomes a passion, up to 2. Passions pull it to
+  books on that subject, into making things about it, and into wanting things to do with it;
+  the morning feed fetches books on them first. A passion fades when the interest goes.
+- **Manner.** It's here to entertain, so it always has a comic voice, set from its nature
+  (its core temperament, below): `sarcastic` (grumpy and silly: deadpan one-liners),
+  `curmudgeon` (grumpy and serious: grand outrage at turnips), `irreverent` (happy and
+  silly: cheeky chaos), `pompous` (happy and serious: a tiny expert, confidently wrong) or
+  `absurdist` (curiosity stands out: odd logic, talks to objects). Every AI prompt asks it
+  to speak and think that way. When its day-to-day temperament points at another manner 3
+  nights running it goes through a "patch" of it; the manner itself only changes if its
+  core moves far enough, at a weekend.
+- **Nature and nurture.** Its birth temperament is kept as its core. Temperament only
+  creeps after its moods (about 3% of the gap a day), is pulled 5% back towards the core
+  each night, and moves with what it does: reading and foraging more than its other
+  pastimes make it more curious, making things and dancing sillier, building more serious,
+  farming less curious. The AI's nightly nudges are softened near the ends and capped at
+  0.15 a week. Each weekend the core moves 15% towards how it's been living. Without this,
+  every creature, living on the same farm, ended up the same personality within weeks.
+- **Ups and downs.** A good mood and sunshine make it sillier; small comic setbacks dent its
+  mood: crows taking a crop, a build that fails, being out in the rain, the odd stumble
+  over a rude turnip.
 
 ## Getting bored, and how things feel
 
@@ -127,6 +160,23 @@ Creations are saved in `creations/` (research in `creations/research/`).
 - **Pockets** hold 6 kinds of thing, 10 of each (a basket adds more). When they're full it
   goes home and empties them into the **chest** (12 kinds; crates add more). It keeps
   seeds, a snack and whatever its current project needs.
+- **Discoveries.** No recipe is given: it has to work each one out. Every recipe belongs to
+  a tree (building, gathering, alchemy) and needs a level in that tree's skill, and some
+  come after others. It finds them by **tinkering** at its desk with what's in its pockets
+  (holding wood and stone is how it invents the axe), by **reading** a book on the subject,
+  by **finding** something new (it wonders what it's for), or by **experimenting** at the
+  mortar. At most one discovery a day, so the trees fill in over weeks. The fourth Info page
+  shows each tree, with `???` for what it hasn't found yet. See `discovery.py`.
+- **Tools.** Without tools it only manages fallen branches, pebbles and handfuls of clay.
+  An axe gets proper logs, a pickaxe breaks up rock, a spade digs clay (and plots) quickly.
+- **Mushrooms and brews.** Foraging a mushroom sometimes turns up an odd one (8%, plus 2%
+  per foraging level): glowcap, puffball, wobblecap or moon mushroom. With a clay flask of
+  pond water and a mortar and pestle it brews them; moss makes stronger brews later. It
+  learns brews by experimenting, which mostly ends in a puff of smoke. It drinks them when
+  it's bored or feeling silly: it glows, hiccups bubbles, gets jelly legs, floats, bounces,
+  or blinks home by accident. Two odd mushrooms at once make a muddle (it walks and talks
+  backwards). The effects are drawn over it, so your `appearance.json` stays as it is.
+  See `potions.py`.
 - **Building** follows `recipes.json`. It only builds something when it has a real *need*
   for it (crows got a crop → scarecrow, chest filling up → crate, lots of crops → watering
   can...), at most 2 builds a day. It plans the project at its desk, gathers what it can
@@ -232,7 +282,9 @@ fake replies the same way.
 | `world.py` | map, house layout, crops, forage, weather, seasons, clock |
 | `library.py` | reads the `library/` books: titles, tags, character limit |
 | `feed.py` | each morning's new books from Wikipedia (`data/feed.json` remembers them) |
-| `crafting.py` + `recipes.json` | recipes, needs, what it's missing |
+| `crafting.py` + `recipes.json` | recipes and their trees, needs, what it's missing |
+| `discovery.py` | how it works recipes out: tinkering, reading, finding, experimenting |
+| `potions.py` | what its brews do |
 | `render.py` | all drawing (art generated in code; swap in a tileset later) |
 | `brain.py` | Groq client, model roles, budget tracking |
 | `config.py` | settings, key lookup |
@@ -278,10 +330,19 @@ moved over the run and any errors.
 seed alone, the first seed with you granting most of its requests) and checks the targets:
 no trait stuck at the very top or bottom for more than 3 nights, a typical day's happiness
 swinging by 0.25 or more, two creatures ending up different, and a creature whose requests
-are ignored ending up grumpier than one whose requests are mostly granted. Four weeks takes about 10 minutes; each life's full report is kept. Your real creature is never touched; the
-simulated life is kept in a temporary folder (or `--sim-dir`) so you can read its diary
-and call log. `--seed 3` repeats a run more or less exactly. The offline brain's thoughts
-are canned, so this checks behaviour and pacing, not personality.
+are ignored ending up grumpier than one whose requests are mostly granted. Four weeks takes
+about 10 minutes; each life's full report is kept.
+
+`--diversity` runs eight creatures (half ignored, half with requests mostly granted) and
+checks they grow into different characters: at least 4 manners with none on more than 3
+creatures, at least 4 different habit quirks between them, and their personalities further
+apart at the end than at birth. Four weeks takes about half an hour.
+
+Your real creature is never touched; the simulated life is kept in a temporary folder (or
+`--sim-dir`) so you can read its diary and call log. `--seed 3` repeats a run more or less
+exactly. The offline brain stands in for the real models: it picks focuses and suggests
+interests the way they would for that creature, but its words are canned, so this checks
+behaviour, pacing and personality numbers, not how funny it is.
 
 ## Starting it automatically on the Pi
 

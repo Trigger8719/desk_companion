@@ -23,6 +23,16 @@ gain), so a dull repeat costs REPEAT_COST = 2x what a fresh thing gives, NOVELTY
 1.3x. When it's bored, a favourite activity cheers it up instead of wearing it down,
 and bored, it goes looking for something new.
 
+Nature and nurture
+------------------
+Its birth temperament is kept as its core: its nature. Temperament only creeps towards
+how it actually feels (CREEP), is pulled a little back towards the core each night
+(CORE_PULL), and moves with what it habitually does ("you become what you do", in
+sleep.py). The AI's nightly nudges are softened and capped per week. Each weekend the
+core itself moves a little towards how it's been living (CORE_SETTLE), so lasting change
+happens slowly. Every creature lives on the same farm; without this, the farm's shared
+ups and downs pulled them all into the same personality within weeks.
+
 Mood colours what it learns
 ---------------------------
 How it felt while doing something (its mood at the time) is added up per activity
@@ -49,7 +59,6 @@ MOOD_KEYS = ["energy", "happiness", "grumpiness", "silliness", "curiosity"]
 # weights multiply how attractive each kind of activity is.
 QUIRKS = {
     "green_thumb":      ("adores tending crops",               {"farm": 1.7}),
-    "wanderer":         ("can't sit still; explores",          {"explore": 1.7, "rest": 0.7}),
     "hoarder":          ("collects every little thing",        {"forage": 1.9}),
     "artist":           ("always making something",            {"create": 1.9}),
     "homebody":         ("happiest at home",                   {"home": 1.8, "explore": 0.6}),
@@ -64,12 +73,15 @@ QUIRKS = {
     "early_bird":       ("full of beans in the morning",       {}),
     "napper":           ("could nap anywhere, anytime",        {"rest": 1.8}),
     "bookworm":         ("always has its nose in a book",      {"read": 2.2, "explore": 0.8}),
-    "tinkerer":         ("always building something",          {"build": 1.9, "gather": 1.5, "plan": 1.5}),
+    "tinkerer":         ("always building something",          {"build": 1.9, "gather": 1.5, "plan": 1.5, "tinker": 1.6}),
+    "alchemist":        ("forever brewing something odd",      {"brew": 2.2, "tinker": 1.2, "drink": 1.4}),
 }
-# Quirks that grow out of habits (see sleep.py): the activity that earns each one.
-HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "explore": "wanderer", "create": "artist",
-                "read": "bookworm", "build": "tinkerer", "pond": "pond_philosopher", "dance": "dancer",
-                "eat": "gourmand", "rest": "napper", "home": "homebody"}
+# Quirks that grow out of habits (see sleep.py): the activity that earns each one. Only things
+# with substance, that it makes, grows, finds or learns from (and so can ask for things for):
+# not wandering about, lounging, napping or sitting by the pond, which every creature does
+# plenty of on a small farm. Those quirks still come at birth or from weekend dreams.
+HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "create": "artist",
+                "read": "bookworm", "build": "tinkerer", "eat": "gourmand", "brew": "alchemist"}
 
 # --- repetition and novelty (see the top of this file) ---
 FEEL_UNIT = 0.03             # happiness from an ordinary pleasant change
@@ -81,11 +93,55 @@ DULL_MINUTES = 15            # ...and at least this much of it
 FRESH_GAP = 120              # minutes since it last did something for it to feel new again
 NOT_PASTIMES = {"idle", "rest", "eat", "mailbox", "stash"}   # needs, not hobbies: never dull or fresh
 
-SKILLS = ["farming", "foraging", "building", "art", "research"]
+# --- manner: the comic voice it speaks and thinks in ---
+# It's there to entertain, so every manner is a kind of funny. Set from its core (its nature,
+# see "core" below) by warmth = happiness - grumpiness and play = silliness, or "absurdist"
+# when curiosity stands out. Day-to-day drift only gives it a passing "patch" of another one.
+MANNERS = {
+    "sarcastic":  "dry and deadpan: withering one-liners, weary sighs, mock-unimpressed; fond underneath, never cruel",
+    "curmudgeon": "theatrically grumpy: grand outrage at tiny things (a turnip, a cloud), elaborate complaints, "
+                  "secretly enjoying every minute of it",
+    "irreverent": "cheeky chaos: silly asides, made-up words, ignores the rules, finds nearly everything funny",
+    "pompous":    "a tiny self-important expert: takes everything terribly seriously, explains things wrongly "
+                  "with total confidence, easily scandalised",
+    "absurdist":  "odd logic and big questions: non-sequiturs, strange theories, talks to objects as equals",
+}
+MANNER_NIGHTS = 3            # a passing patch shows once its temperament has pointed there 3 nights running
+MANNER_WEEKENDS = 3          # its manner itself changes only if its core points elsewhere 3 weekends running
+# At hatching its manner is dealt at random and its temperament drawn to fit, so a brood of
+# creatures covers all five instead of clustering where the dice usually land.
+ARCHETYPES = {
+    "sarcastic":  {"happiness": (0.15, 0.45), "grumpiness": (0.5, 0.85), "silliness": (0.55, 0.9), "curiosity": (0.2, 0.6)},
+    "curmudgeon": {"happiness": (0.15, 0.45), "grumpiness": (0.55, 0.85), "silliness": (0.2, 0.45), "curiosity": (0.2, 0.6)},
+    "irreverent": {"happiness": (0.55, 0.85), "grumpiness": (0.15, 0.45), "silliness": (0.6, 0.9), "curiosity": (0.2, 0.6)},
+    "pompous":    {"happiness": (0.55, 0.85), "grumpiness": (0.15, 0.45), "silliness": (0.2, 0.45), "curiosity": (0.2, 0.6)},
+    "absurdist":  {"happiness": (0.35, 0.65), "grumpiness": (0.2, 0.5), "silliness": (0.4, 0.65), "curiosity": (0.75, 0.95)},
+}
+
+# --- nature and nurture (see the top of this file) ---
+CREEP = 0.00006              # per minute: how fast temperament follows its mood (about 3% of the gap a day)
+CORE_PULL = 0.05             # per night: share of the way back towards its core
+CORE_SETTLE = 0.15           # per weekend: share of the way the core moves towards its temperament
+WEEKLY_NUDGE_CAP = 0.15      # the AI's nightly nudges can move a trait this much a week, at most
+
+SKILLS = ["farming", "foraging", "building", "art", "research", "alchemy"]
 # Which interest makes which activity more attractive.
-ACTIVITY_INTEREST = {"farm": "farming", "forage": "foraging", "gather": "foraging", "explore": "exploring",
+# Filler (wandering about, lounging at home, sitting by the pond) doesn't build interests: every
+# creature does plenty of it on a small farm, and an interest in it only fed more of it.
+ACTIVITY_INTEREST = {"farm": "farming", "forage": "foraging", "gather": "foraging",
                      "read": "reading", "create": "art", "build": "building", "plan": "building",
-                     "pond": "the pond", "dance": "dancing", "eat": "food", "home": "home"}
+                     "dance": "dancing", "eat": "food", "tinker": "building", "brew": "alchemy"}
+FILLER_TOPICS = {"exploring", "wandering", "the pond", "pond", "home", "resting", "napping"}
+INTEREST_BUDGET = 3.0        # interests compete: if they add up to more, all are scaled down
+# Temperament shapes what it reaches for: (trait, flip) per activity, flip = the opposite end.
+# A curious creature reads and forages, a playful one makes things and dances, a serious one
+# builds, a steady (incurious) one farms, a grumpy one sulks at home or by the pond.
+TEMPER_AFFINITY = {"read": ("curiosity", False), "forage": ("curiosity", False), "gather": ("silliness", True),
+                   "create": ("silliness", False), "dance": ("silliness", False),
+                   "build": ("silliness", True), "plan": ("silliness", True),
+                   "farm": ("curiosity", True), "water": ("curiosity", True), "plant": ("curiosity", True),
+                   "pond": ("grumpiness", False), "home": ("grumpiness", False),
+                   "tinker": ("silliness", True), "brew": ("silliness", False)}
 MAX_QUIRKS = 4
 
 
@@ -94,7 +150,8 @@ def clamp(x, lo=0.0, hi=1.0):
 
 
 def fresh_state():
-    temperament = {k: round(random.uniform(0.3, 0.7), 2) for k in MOOD_KEYS}
+    manner = random.choice(list(ARCHETYPES))                                     # its nature, dealt at hatching
+    temperament = {k: round(random.uniform(*ARCHETYPES[manner][k]), 2) for k in ARCHETYPES[manner]}
     temperament["energy"] = 0.8
     return {
         "name": None, "colour": None, "born": time.time(), "workdays_lived": 0,
@@ -122,6 +179,17 @@ def fresh_state():
         "requests": [],                            # [{"item","qty","reason","day","status"}]
         "project": None,                           # recipe name it's working towards
         "knowledge": [],                           # findings from its own research
+        "passions": [],                            # subjects it has come to love (see sleep._passions)
+        "recipes_known": [],                       # recipes it has discovered (see discovery.py)
+        "seen_items": [],                          # every kind of thing it has ever had
+        "wondering": {},                           # new things it's wondering what to do with -> when found
+        "core": {k: v for k, v in temperament.items() if k != "energy"},   # its nature (see the top)
+        "week_nudge": {},                          # how far the AI's nudges have moved each trait this week
+        "manner": manner,                          # its voice, from its core (see manner_for)
+        "manner_weekends": [],                     # what its core suggested the last few weekends
+        "manner_patch": None,                      # a passing other manner, from recent drift
+        "manner_watch": [],                        # the manner each of the last few nights suggested
+        "passion_watch": [],                       # last 5 nights: subjects it was strongly into
         "form": identity.fresh_form(),             # how it imagines itself (notes, descriptions)
         "boredom": 0.0,                            # 0..1, builds with repetition (see begin())
         "familiar": {},                            # activity -> recent minutes (fades, half-life above)
@@ -153,6 +221,11 @@ class Mind:
                 base = fresh_state()
                 base.update(state)            # tolerate fields added in later versions
                 base["stats"] = {**fresh_stats(), **base["stats"]}
+                base["quirks"] = [q for q in base["quirks"] if q in QUIRKS]   # retired quirks (wanderer)
+                if "core" not in state:                                         # saves from before cores
+                    base["core"] = {k: v for k, v in base["temperament"].items() if k != "energy"}
+                if base.get("manner") not in MANNERS:                           # retired manners
+                    base["manner"], base["manner_patch"] = None, None
                 if "memories" in state and not base["core_memories"]:   # from v0.1
                     base["core_memories"] = [{"text": m["text"], "day": None}
                                              for m in state["memories"] if m.get("importance", 0) >= 0.5][-10:]
@@ -186,6 +259,10 @@ class Mind:
         w = 1.0
         for q in self.s["quirks"]:
             w *= QUIRKS.get(q, ("", {}))[1].get(activity, 1.0)
+        aff = TEMPER_AFFINITY.get(activity)
+        if aff:
+            v = self.s["temperament"][aff[0]]
+            w *= 0.4 + 1.2 * ((1 - v) if aff[1] else v)  # 0.4x at one end of the trait, 1.6x at the other
         topic = ACTIVITY_INTEREST.get(activity)
         if topic:
             w *= 0.75 + 1.5 * self.interest(topic)      # what it's into, it does more of
@@ -197,7 +274,38 @@ class Mind:
                 w *= 0.15                               # had enough of that for now
             if self.familiar(activity) < 2:
                 w *= 1 + 0.8 * b
+        if self.s.get("passions") and activity in ("read", "create"):
+            w *= 1.3                                    # it has things it wants to know and make
         return w
+
+    def fit(self, activity):
+        """How well an activity suits its temperament and quirks, 0..1 (0.6 when neither says)."""
+        aff = TEMPER_AFFINITY.get(activity)
+        f = 0.6
+        if aff:
+            v = self.s["temperament"][aff[0]]
+            f = (1 - v) if aff[1] else v
+        for q in self.s["quirks"]:
+            if QUIRKS.get(q, ("", {}))[1].get(activity, 1.0) > 1:
+                f = min(1.0, f + 0.3)
+        return f
+
+    def saw(self, item):
+        """It got hold of something. The first of a kind makes it wonder what it's for, which
+        helps it discover recipes that use it (discovery.py)."""
+        if item in self.s["seen_items"]:
+            return False
+        self.s["seen_items"].append(item)
+        self.s["wondering"][item] = time.time()
+        if len(self.s["seen_items"]) > 8:              # the first few basics aren't news
+            self.event(f"found my first {item}. What could it be for?")
+            self.nudge(curiosity=0.08)
+        return True
+
+    def passion_in(self, text):
+        """The passion this text is about, if any."""
+        text = text.lower()
+        return next((p for p in self.s.get("passions", []) if p in text or text in p), None)
 
     # ---------- repetition and novelty ----------
     def familiar(self, activity):
@@ -301,6 +409,10 @@ class Mind:
             self.s["interests"][topic] = round(v, 3)
         if len(self.s["interests"]) > 20:
             del self.s["interests"][min(self.s["interests"], key=self.s["interests"].get)]
+        total = sum(self.s["interests"].values())
+        if total > INTEREST_BUDGET:                      # it can't be into everything at once
+            for k in self.s["interests"]:
+                self.s["interests"][k] = round(self.s["interests"][k] * INTEREST_BUDGET / total, 3)
 
     def level(self, skill):
         return int((self.s["skills"].get(skill, 0) / 10) ** 0.5)
@@ -357,7 +469,7 @@ class Mind:
             if k == "energy":
                 continue
             m[k] += (t[k] - m[k]) * 0.012 * dt                  # mood relaxes to temperament
-            t[k] += (m[k] - t[k]) * 0.0003 * dt                 # temperament follows mood
+            t[k] += (m[k] - t[k]) * CREEP * dt                  # temperament creeps after mood
         if asleep:
             m["energy"] += 0.012 * dt
         else:
@@ -377,6 +489,9 @@ class Mind:
         if weather == "sunny" and self.has("sun_worshipper"):
             m["happiness"] += 0.002 * dt
         m["silliness"] += random.uniform(-0.004, 0.004) * dt
+        m["silliness"] += 0.0015 * (m["happiness"] - 0.5) * dt    # good spirits turn silly, low ones flat
+        if weather == "sunny":
+            m["silliness"] += 0.0008 * dt
         m["curiosity"] += random.uniform(-0.004, 0.004) * dt
         fade = 0.5 ** (dt / FAMILIAR_HALF_LIFE)
         fam = self.s["familiar"]
@@ -460,6 +575,51 @@ class Mind:
         elif b > 0.4: w.append("a bit bored")
         return ", ".join(w) or "fairly neutral"
 
+    def manner_for(self, t=None):
+        """The manner its temperament suggests right now."""
+        t = t or self.s["temperament"]
+        others = max(t["happiness"], t["grumpiness"], t["silliness"])
+        if t["curiosity"] >= 0.65 and t["curiosity"] >= others + 0.1:
+            return "absurdist"
+        warm, play = t["happiness"] - t["grumpiness"] >= 0, t["silliness"] >= 0.5
+        return {(False, True): "sarcastic", (False, False): "curmudgeon",
+                (True, True): "irreverent", (True, False): "pompous"}[(warm, play)]
+
+    def manner(self):
+        """Its manner comes from its core, its nature."""
+        if not self.s.get("manner"):
+            self.s["manner"] = self.manner_for(self.s["core"])
+        return self.s["manner"]
+
+    def manner_line(self):
+        m, patch = self.manner(), self.s.get("manner_patch")
+        line = f"Your manner: {m}, {MANNERS[m]}."
+        if patch and patch != m:
+            line += f" Lately you're going through a {patch} patch ({MANNERS[patch].split(':')[0]})."
+        return line + " Speak and think in this voice."
+
+    def settle_manner(self, weekend=False):
+        """Nightly: a passing patch of another manner when its temperament has pointed there for
+        a few nights. At the weekend the core has moved, so its manner itself may change.
+        Returns change lines."""
+        out, now = [], self.manner_for()
+        self.s["manner_watch"] = (self.s.get("manner_watch", []) + [now])[-MANNER_NIGHTS:]
+        if weekend:
+            new = self.manner_for(self.s["core"])
+            self.s["manner_weekends"] = (self.s.get("manner_weekends", []) + [new])[-MANNER_WEEKENDS:]
+            if new != self.manner() and self.s["manner_weekends"] == [new] * MANNER_WEEKENDS:
+                out.append(f"became {new} (was {self.manner()})")
+                self.event(f"I think I've become a bit of a {new} sort")
+                self.s["manner"] = new
+        patch = self.s.get("manner_patch")
+        if now != self.manner() and self.s["manner_watch"] == [now] * MANNER_NIGHTS and patch != now:
+            self.s["manner_patch"] = now
+            out.append(f"going through a {now} patch")
+        elif patch and self.s["manner_watch"][-2:] == [self.manner()] * 2:
+            self.s["manner_patch"] = None
+            out.append(f"over its {patch} patch")
+        return out
+
     def feelings_line(self):
         """What it's made of its recent activities, for the prompts."""
         words = {"fresh": "felt fresh", "dull": "is getting dull", "comfort": "cheered you up when bored"}
@@ -480,11 +640,14 @@ class Mind:
             f"You are {s['name']}, {s['workdays_lived']} days old.\n"
             f"Who you are: {s['self_story']}\n"
             f"{identity.describe_body(identity.form(s))}\n"
+            f"{self.manner_line()}\n"
             f"Quirks: {quirks or 'none'}. Traits: {', '.join(s['traits'][-6:]) or 'none yet'}.\n"
             f"Mood now: {self.mood_words()} {json.dumps(r(s['mood']))}\n"
             f"Lately: {self.feelings_line()}.\n"
             f"Likes: {top(s['likes'])}. Dislikes: {top(s['dislikes'])}.\n"
-            f"Interests: {top(s['interests'])}. Skills: "
+            + (f"Passions: {', '.join(s['passions'])} (you love these: you read about them, make things "
+               f"about them and want things to do with them).\n" if s.get("passions") else "")
+            + f"Interests: {top(s['interests'])}. Skills: "
             f"{', '.join(f'{k} {self.level(k)}' for k in SKILLS)}.\n"
             f"Obsession: {s['obsession'] or 'none'}. Today's wish: {s['tomorrow_wish'] or 'none'}.\n"
             f"{world_line}\n"

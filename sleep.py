@@ -18,7 +18,13 @@ from datetime import datetime
 
 import config
 import identity
-from mind import ACTIVITY_INTEREST, HABIT_QUIRKS, MOOD_KEYS, QUIRKS, MAX_QUIRKS, clamp, fresh_stats
+from mind import (ACTIVITY_INTEREST, CORE_PULL, CORE_SETTLE, FILLER_TOPICS, HABIT_QUIRKS, MOOD_KEYS, QUIRKS,
+                  MAX_QUIRKS, WEEKLY_NUDGE_CAP, clamp, fresh_stats)
+
+MAX_PASSIONS = 2
+PASSION_AT = 0.4             # a subject interest this strong...
+PASSION_NIGHTS = 3           # ...on this many of the last 5 nights becomes a passion
+PASSION_FADES_BELOW = 0.15   # and fades if it's under this on 3 of the last 5
 
 NIGHTLY = """NIGHTLY SLEEP. You are a small creature asleep in your house after a day on your farm.
 Your mind is sorting out the day. Here is who you are and what happened.
@@ -168,7 +174,7 @@ def nightly_job(mind, day_iso):
             if isinstance(text, str) and text.strip():
                 s["core_memories"].append({"text": text.strip()[:200], "day": day_iso})
         s["core_memories"] = s["core_memories"][-config.MAX_CORE_MEMORIES:]
-        _apply_temperament(s, d.get("temperament_nudge"), 0.08)
+        _apply_temperament(s, d.get("temperament_nudge"), 0.08, cap=True)
         _apply_traits(s, d)
         if isinstance(d.get("self_story"), str) and d["self_story"].strip():
             s["self_story"] = d["self_story"].strip()[:500]
@@ -176,6 +182,10 @@ def nightly_job(mind, day_iso):
             s["tomorrow_wish"] = d["tomorrow_wish"].strip()[:120]
         s["diary"] = (s["diary"] + [{"day": day_iso, "text": diary}])[-10:]
         changes = _evolve_interests(mind, minutes, feel, d.get("interests"))
+        changes += _passions(mind)
+        changes += _become_what_you_do(mind, minutes)
+        _pull_to_core(s)
+        changes += mind.settle_manner()
         changes += _habit_quirks(mind, day_iso, minutes)
         look = identity.add_note(form, d.get("appearance"), day_iso)
         if changes:
@@ -244,6 +254,10 @@ def dream_job(mind, day_iso):
             changes.append(f"gained quirk {add}")
         _apply_traits(s, ev)
         _apply_temperament(s, ev.get("temperament_nudge"), 0.15)
+        for k, c in s["core"].items():                    # its nature moves a little, too
+            s["core"][k] = round(c + (s["temperament"][k] - c) * CORE_SETTLE, 4)
+        s["week_nudge"] = {}
+        changes += mind.settle_manner(weekend=True)
         if isinstance(ev.get("new_obsession"), str) and ev["new_obsession"].strip():
             s["obsession"] = ev["new_obsession"].strip()[:60]
         mems = [m for m in (ev.get("core_memories") or []) if isinstance(m, str) and m.strip()]
@@ -306,11 +320,68 @@ def naming_job(mind):
     return work, apply
 
 
-def _apply_temperament(s, nudge, lim):
-    if isinstance(nudge, dict):
-        for k, v in nudge.items():
-            if k in MOOD_KEYS and k != "energy":
-                s["temperament"][k] = round(clamp(s["temperament"][k] + _num(v, lim)), 4)
+def _soft(x, v):
+    """Soft limits, as for moods: a push counts less the nearer the trait is to that end."""
+    return v * min(1.0, 2 * ((1 - x) if v > 0 else x))
+
+
+def _apply_temperament(s, nudge, lim, cap=False):
+    """The AI's verdict on how it changed. Softened near the ends; nightly nudges are also
+    capped at WEEKLY_NUDGE_CAP per trait per week, so a run of dramatic diaries can't
+    rewrite who it is."""
+    if not isinstance(nudge, dict):
+        return
+    for k, v in nudge.items():
+        if k in MOOD_KEYS and k != "energy":
+            v = _soft(s["temperament"][k], _num(v, lim))
+            if cap:
+                used = s["week_nudge"].get(k, 0)
+                v = max(-WEEKLY_NUDGE_CAP - used, min(WEEKLY_NUDGE_CAP - used, v))
+                s["week_nudge"][k] = round(used + v, 4)
+            s["temperament"][k] = round(clamp(s["temperament"][k] + v), 4)
+
+
+def _pull_to_core(s):
+    for k, c in s["core"].items():
+        s["temperament"][k] = round(s["temperament"][k] + (c - s["temperament"][k]) * CORE_PULL, 4)
+
+
+# What it does shapes who it becomes: the trait each pastime builds (or wears down).
+BECOMES = {"read": ("curiosity", 1), "forage": ("curiosity", 1), "create": ("silliness", 1),
+           "dance": ("silliness", 1), "build": ("silliness", -1), "gather": ("silliness", -1),
+           "farm": ("curiosity", -1), "tinker": ("silliness", -1), "brew": ("silliness", 1)}
+BECOME_RATE = 0.05
+# What a typical creature's pastime time looks like (measured with --simulate): only doing
+# something MORE than this changes who it is, so what every creature does doesn't push them
+# all the same way. Re-measure when activities are added.
+TYPICAL_PASTIMES = {"read": 0.45, "forage": 0.22, "create": 0.18, "dance": 0.08, "gather": 0.02,
+                    "build": 0.02, "farm": 0.01, "tinker": 0.01, "brew": 0.01}
+ADJECTIVE = {"curiosity": "curious", "silliness": "silly", "happiness": "happy", "grumpiness": "grumpy"}
+
+
+def _become_what_you_do(mind, minutes):
+    """You become what you do. Of the time it spent on pastimes that say something about it
+    (BECOMES), whatever took more of it than for a typical creature (TYPICAL_PASTIMES) nudges
+    the matching trait, and less than typical nudges it back: reading more than most makes it
+    more curious, dancing and making things sillier, building more serious. What it does
+    depends on its temperament, so this makes creatures grow apart (the pull to its core
+    keeps it from running away)."""
+    t = mind.s["temperament"]
+    spent = {a: minutes.get(a, 0) for a in BECOMES}
+    total = sum(spent.values())
+    if total < 5:
+        return []
+    push = {}
+    for a, mins in spent.items():
+        trait, sign = BECOMES[a]
+        push[trait] = push.get(trait, 0) + sign * BECOME_RATE * (mins / total - TYPICAL_PASTIMES.get(a, 0.02))
+    out = []
+    for trait, v in push.items():
+        v = _soft(t[trait], v)
+        t[trait] = round(clamp(t[trait] + v), 4)
+        if abs(v) >= 0.02:
+            out.append(f"{'more' if v > 0 else 'less'} {ADJECTIVE.get(trait, trait)}")
+    return out
 
 
 def _apply_traits(s, d):
@@ -360,21 +431,59 @@ def _evolve_interests(mind, minutes, feel, ai_changes):
     return out
 
 
+def _passions(mind):
+    """Subjects it learns about (from books, research, what the day sparked) can become
+    passions: a subject interest of PASSION_AT+ on PASSION_NIGHTS of the last 5 nights.
+    Activities and filler don't count. A passion fades when the interest has gone."""
+    s = mind.s
+    activities = set(ACTIVITY_INTEREST.values())
+    subjects = {k: v for k, v in s["interests"].items() if k not in activities and k not in FILLER_TOPICS}
+    s["passion_watch"] = (s["passion_watch"] + [{k: round(v, 2) for k, v in subjects.items()}])[-5:]
+    nights, changes = s["passion_watch"], []
+    for p in list(s["passions"]):
+        if sum(1 for n in nights if n.get(p, 0) < PASSION_FADES_BELOW) >= 3:
+            s["passions"].remove(p)
+            changes.append(f"no longer passionate about {p}")
+            mind.event(f"I'm not so into {p} any more")
+    strong = sorted(((sum(1 for n in nights if n.get(k, 0) >= PASSION_AT), v, k) for k, v in subjects.items()
+                     if k not in s["passions"]), reverse=True)
+    if strong and strong[0][0] >= PASSION_NIGHTS:
+        p = strong[0][2]
+        if len(s["passions"]) >= MAX_PASSIONS:
+            changes.append(f"no longer passionate about {s['passions'].pop(0)}")
+        s["passions"].append(p)
+        changes.append(f"became passionate about {p}")
+        mind.event(f"I've realised I really love {p}")
+    return changes
+
+
 def _habit_quirks(mind, day_iso, stats):
-    """Habits become quirks: an activity among its top two (by minutes spent) on 3 of the
-    last 5 days earns the matching quirk; a quirk whose activity it hasn't done for 4 of 5
-    days fades."""
+    """Habits become quirks. Only activities with substance count (HABIT_QUIRKS: farming,
+    foraging, building, reading, making things, eating), ranked against each other, since
+    filler like wandering fills most of every creature's day. They're ranked by how much more
+    of its pastime time each took than for a typical creature (TYPICAL_PASTIMES), so reading,
+    which every creature does plenty of, only counts when it reads more than most. One of its
+    top two of those (3+ minutes, 1.2x typical or more) on 3 of the last 5 days earns the
+    matching quirk; a habit quirk whose activity it barely did (under a minute) on 4 of the
+    last 5 days fades. Tinkering doesn't count towards building: every young creature has
+    things to work out."""
     s = mind.s
     s["history"] = (s["history"] + [{"day": day_iso, "stats": stats}])[-7:]
     recent = s["history"][-5:]
     changes = []
     tops = []
-    family = {"gather": "build", "plan": "build", "stash": "home", "decorate": "create"}
+    family = {"gather": "build", "plan": "build", "decorate": "create"}
+    typical = {}
+    for k, v in TYPICAL_PASTIMES.items():
+        typical[family.get(k, k)] = typical.get(family.get(k, k), 0) + v
     for h in recent:
         grouped = {}
         for k, v in h["stats"].items():
-            grouped[family.get(k, k)] = grouped.get(family.get(k, k), 0) + v
-        acts = sorted(((v, k) for k, v in grouped.items() if v >= 10), reverse=True)[:2]   # minutes
+            if family.get(k, k) in HABIT_QUIRKS:
+                grouped[family.get(k, k)] = grouped.get(family.get(k, k), 0) + v
+        total = sum(grouped.values()) or 1
+        ratio = {k: (v / total) / max(0.03, typical.get(k, 0.02)) for k, v in grouped.items()}
+        acts = sorted(((ratio[k], k) for k, v in grouped.items() if v >= 3 and ratio[k] >= 1.2), reverse=True)[:2]
         tops.append({k for _, k in acts})
     totals = {}
     for h in recent:
@@ -393,7 +502,8 @@ def _habit_quirks(mind, day_iso, stats):
     if len(recent) >= 5:
         for quirk in list(s["quirks"]):
             act = next((a for a, q in HABIT_QUIRKS.items() if q == quirk), None)
-            if act and sum(1 for h in recent if h["stats"].get(act, 0) < 3) >= 4:   # under 3 min = skipped
+            done = lambda h: sum(v for k, v in h["stats"].items() if family.get(k, k) == act)
+            if act and sum(1 for h in recent if done(h) < 1) >= 4:          # under a minute = skipped
                 s["quirks"].remove(quirk)
                 changes.append(f"lost quirk {quirk}")
                 break

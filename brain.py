@@ -362,9 +362,12 @@ class OfflineBrain:
     THINGS = ["turnips", "the pond", "rain", "shiny pebbles", "the big oak", "mushrooms",
               "Tuesdays", "the colour teal", "worms", "sunflowers"]
 
-    def __init__(self, delay=0.2):
+    def __init__(self, delay=0.2, think_every=(25, 25)):
         self.roles = {"quick": "offline", "voice": "offline", "deep": "offline"}
         self.delay = delay
+        self.think_every = think_every   # seconds between routine thoughts (low, high)
+        self.mind = None                 # set by the simulation: then it answers like a real model
+                                         # would for *this* creature, not at random
 
     def setup(self):
         return "offline brain (no API calls)"
@@ -373,10 +376,49 @@ class OfflineBrain:
         return ["offline"]
 
     def think_interval(self, seconds_left_today):
-        return 25
+        return random.uniform(*self.think_every)
 
     def status(self):
         return {r: ("offline", 1.0) for r in self.roles}
+
+    # --- standing in for a real model's judgement, when it can see the mind ---
+    def _focus(self):
+        """What a model would steer this creature towards: its mood, quirks, interests, passions."""
+        if not self.mind:
+            return random.choice(["farm", "explore", "create", "rest", "home", "read"])
+        m, mind = self.mind.mood, self.mind
+        q = lambda name, w: w if mind.has(name) else 0
+        passion = 0.4 * len(mind.s.get("passions", []))
+        score = {
+            "farm":    0.3 + mind.interest("farming") + q("green_thumb", 0.8),
+            "explore": 0.6 + 0.6 * m["curiosity"] + mind.interest("foraging") * 0.5 + q("hoarder", 0.6),
+            # (+0.4: the real quick model picked "explore" far more than anything else, whoever it was)
+            "create":  0.2 + 0.4 * m["happiness"] + mind.interest("art") + q("artist", 0.8) + passion * 0.5,
+            "rest":    0.1 + (1 - m["energy"]),
+            "home":    0.1 + 0.5 * m["grumpiness"] + q("homebody", 0.6),
+            "build":   0.2 + mind.interest("building") + q("tinkerer", 0.8) + (0.5 if mind.s.get("project") else 0),
+            "read":    0.2 + 0.6 * m["curiosity"] + mind.interest("reading") + q("bookworm", 0.8) + passion,
+            "play":    0.1 + 0.8 * m["silliness"] + q("dancer", 0.6),
+        }
+        keys = list(score)
+        return random.choices(keys, weights=[score[k] ** 2 for k in keys])[0]
+
+    def _night_interests(self):
+        """Interest changes as the sleep model would give them: what it enjoyed, what it read."""
+        if not self.mind:
+            return {}
+        from mind import ACTIVITY_INTEREST
+        st, s, out = self.mind.s["stats"], self.mind.s, {}
+        for act, mins in sorted(st["minutes"].items(), key=lambda kv: -kv[1])[:3]:
+            topic = ACTIVITY_INTEREST.get(act)
+            if topic and mins >= 10:
+                out[topic] = round(max(-0.2, min(0.2, 0.3 * st["feel"].get(act, 0) / mins)), 2)
+        today = (s.get("last_awake_day") or "")
+        for rec in s.get("reading", {}).values():
+            if rec.get("last") and time.strftime("%Y-%m-%d", time.localtime(rec["last"])) == today:
+                for tag in rec.get("tags", [])[:2]:
+                    out[tag] = out.get(tag, 0) + 0.15
+        return dict(list(out.items())[:5])
 
     def think(self, role, system, messages, wait=True, max_tokens=None):
         out = self._fake(system)
@@ -394,6 +436,8 @@ class OfflineBrain:
     def _fake(self, system):
         time.sleep(self.delay)
         t = random.choice(self.THINGS)
+        if self.mind and self.mind.s.get("passions") and random.random() < 0.6:
+            t = random.choice(self.mind.s["passions"])     # a real model leans on what it loves
         if "NAME YOURSELF" in system:
             return {"name": random.choice(["Pib", "Wobble", "Nib", "Sprocket"]),
                     "first_thought": "Oh! Grass! Is this all mine?", "colour": "teal"}
@@ -402,6 +446,7 @@ class OfflineBrain:
                     "core_memories": [f"The day I spent thinking about {t}"],
                     "drop_memories": [], "temperament_nudge": self._nudge(0.05),
                     "add_trait": f"slightly obsessed with {t}", "remove_trait": None,
+                    "interests": self._night_interests(),
                     "self_story": f"I am a small creature who lives on a farm and thinks about {t}.",
                     "tomorrow_wish": f"find more {t}",
                     "appearance": random.choice([
@@ -419,7 +464,8 @@ class OfflineBrain:
             return {"title": f"The {t} that sang", "feeling": "wistful",
                     "dream": f"I dreamt the {t} grew legs and sang to me under a purple moon."}
         if "EVOLVE" in system:
-            return {"add_quirk": random.choice(["artist", "wanderer", "green_thumb"]), "remove_quirk": None,
+            return {"add_quirk": random.choice(["artist", "green_thumb", "bookworm", "tinkerer", "dancer"]),
+                    "remove_quirk": None,
                     "new_obsession": t, "temperament_nudge": self._nudge(0.1),
                     "add_trait": f"dreams about {t}",
                     "self_story": f"After a long dream I woke up caring a lot about {t}.",
@@ -440,7 +486,7 @@ class OfflineBrain:
             return {"kind": "field notes", "title": f"On {t}", "topic": t,
                     "content": f"Day 1. Observed {t}. Day 2. Still {t}.",
                     "finding": f"{t} is more interesting than it looks.", "thought": "Science!"}
-        out = {"focus": random.choice(["farm", "explore", "create", "rest", "home", "read"]),
+        out = {"focus": self._focus(),
                "thought": f"Hmm. {t}.", "mood_shift": {"curiosity": random.uniform(-0.05, 0.08)}}
         if random.random() < 0.3:
             out["say"] = f"Aaron! Have you considered {t}?"

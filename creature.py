@@ -12,9 +12,15 @@ import time
 
 import config
 import crafting
-from world import BED, CROPS, DOOR, FOOD, GATHERABLE, INSIDE, SPOTS, in_house
+import discovery
+import potions
+from world import BED, CROPS, DOOR, FOOD, GATHERABLE, INSIDE, SPOTS, UNUSUAL, UNUSUAL_CHANCE, H, W, in_house
 
 SPEED = 2.4   # tiles per second
+
+
+STUMBLE_CHANCE = 0.004      # per walk outdoors: it trips over something (see _stumble)
+OUTDOOR = {"explore", "forage", "farm", "gather", "pond"}
 
 
 class Step:
@@ -38,6 +44,8 @@ class Creature:
         self.want_plant = None
         self.recent = []            # recent activity names (for variety)
         self.doing = None           # activity key it's spending its time on (mind.spend)
+        self.stuck = 0              # plans in a row whose destination it couldn't reach
+        self.effect = None          # a potion's comic effect: {"kind", "until"} (potions.py)
         self.bubble = None          # (text, kind, until)  kind: say/think
         self.emote = None           # (symbol, until)
         self.asleep_for_night = False
@@ -55,6 +63,8 @@ class Creature:
         return (int(round(self.x)), int(round(self.y)))
 
     def say(self, text, kind="say", secs=None):
+        if self.effect and self.effect["kind"] == "muddle":
+            text = " ".join(reversed(text.split()))    # muddled: talks backwards
         secs = secs or max(5, min(14, len(text) / 9))
         self.bubble = (text, kind, time.time() + secs)
 
@@ -95,6 +105,7 @@ class Creature:
             self.bubble = None
         if self.emote and time.time() > self.emote[1]:
             self.emote = None
+        self._effects()
         if not self.steps:
             if self.asleep_for_night:
                 return
@@ -115,7 +126,11 @@ class Creature:
                 p = self.world.path(self.tile, s.target)
                 if p is None:          # unreachable, give up on this plan
                     self.steps = []
+                    self.stuck += 1
+                    if self.stuck >= 3:
+                        self._clamber_out()
                     return
+                self.stuck = 0
                 if not p:
                     self.steps.pop(0)
                     self.path = []
@@ -125,17 +140,23 @@ class Creature:
             dx, dy = tx - self.x, ty - self.y
             dist = math.hypot(dx, dy)
             speed = SPEED * (0.55 if self.mind.mood["energy"] < 0.25 else 1.0)
+            if self.effect:
+                speed *= potions.SPEED.get(self.effect["kind"], 1.0)
             if dist < 0.05:
                 self.x, self.y = float(tx), float(ty)
                 self.path.pop(0)
                 if not self.path:
                     self.steps.pop(0)
+                    if random.random() < STUMBLE_CHANCE and not self.indoors:
+                        self._stumble()
             else:
                 step = min(dist, speed * dt)
                 self.x += dx / dist * step
                 self.y += dy / dist * step
                 if abs(dx) > 0.01:
                     self.facing = 1 if dx > 0 else -1
+                    if self.effect and self.effect["kind"] == "muddle":
+                        self.facing = -self.facing          # walks backwards
             self.pose = "walk"
         else:  # "wait" / "do"
             self.pose = s.pose
@@ -145,6 +166,28 @@ class Creature:
                 self.steps.pop(0)
                 if s.fn:
                     s.fn()
+
+    def _stumble(self):
+        """A small comic setback: it trips over something. Dents its dignity, not much else."""
+        what = random.choice(["a pebble", "its own feet", "a very rude turnip", "a twig", "nothing at all",
+                              "a snail", "a clump of grass"])
+        self.mind.nudge(happiness=-0.03, grumpiness=0.04, silliness=0.03)
+        self.mind.event(f"tripped over {what}")
+        self.emote_("!")
+
+    def _clamber_out(self):
+        """Walled in (by things it put down, or an old save): hop to the nearest tile that can
+        still reach the door. A last resort; placing things is checked so it shouldn't happen."""
+        w, (cx, cy) = self.world, self.tile
+        free = sorted(((x, y) for y in range(H) for x in range(W) if w.walkable(x, y)),
+                      key=lambda p: abs(p[0] - cx) + abs(p[1] - cy))
+        for p in free[:200]:
+            if w.path(p, DOOR) is not None:
+                self.x, self.y = float(p[0]), float(p[1])
+                self.path, self.stuck = [], 0
+                self.mind.event("got boxed in and had to clamber over my own things")
+                self.emote_("!")
+                return
 
     # ---------- choosing what to do ----------
     def _choose(self, clock):
@@ -158,7 +201,7 @@ class Creature:
                 return
             score *= mind.weight(activity_key or name)
             if focus and (activity_key or name) in FOCUS_MAP.get(focus, ()):
-                score *= 2.2
+                score *= 1 + 1.2 * mind.fit(activity_key or name)   # the brain's steer, as far as it suits it
             score *= 0.5 ** self.recent[-4:].count(name)     # prefer variety
             options.append((score * random.uniform(0.7, 1.3), name, builder, activity_key or name))
 
@@ -192,7 +235,7 @@ class Creature:
             mind.s["project"], proj = None, None
         if proj:
             miss = crafting.missing(proj, w)
-            gather = [k for k in miss if crafting.gatherable(k)]
+            gather = [k for k in miss if crafting.gatherable(k, w)]
             if not miss and daily.get("builds", 0) < config.MAX_BUILDS_PER_DAY:
                 add("build", 2.6, lambda: self._plan_build(proj))
             elif gather and not w.pockets_full():
@@ -201,9 +244,25 @@ class Creature:
             ideas = crafting.candidates(w, mind)
             if ideas:
                 add("plan", 0.6 + ideas[0][0] * 1.4, lambda: self._plan_project(ideas[0][1]))
+        # --- working things out, brewing, potions ---
+        hunches = discovery.tinker_ideas(w, mind)
+        if hunches:
+            add("tinker", 0.3 + 0.5 * hunches[0][0], self._plan_tinker)
+        odd = any(w.have(u) for u in UNUSUAL)
+        if w.has_tool("mortar") and odd:
+            if discovery.can_brew(w):
+                add("brew", 0.7 + 0.6 * m["curiosity"] + 0.4 * len(discovery.brewable(w, mind)), self._plan_brew)
+            elif not w.pockets_full():
+                add("gather", 1.2, lambda: self._plan_gather("pond water"))
+        if any(r["materials"].get("moss") for r in discovery.brewable(w, mind) + crafting.discoverable(mind)) \
+                and not w.have("moss") and not w.pockets_full() and w.has_tool("mortar"):
+            add("gather", 0.6, lambda: self._plan_gather("moss"))
+        held = potions.potions_held(w)
+        if held and not self.effect:
+            add("drink", 0.2 + 1.2 * mind.s["boredom"] + 0.8 * max(0, m["silliness"] - 0.4), lambda: self._plan_drink(held))
         things = w.d["decor"] + w.d["builds"]
         if things:
-            add("tidy", 0.15 + 0.05 * len(things), self._plan_tidy, "decorate")
+            add("tidy", 0.15 + 0.05 * len(things), self._plan_tidy)    # rearranging: filler, not art
         add("explore", 0.6 + m["curiosity"] * 1.2, self._plan_explore)
         add("pond", 0.5 + m["grumpiness"] * 1.2 + (0.6 if m["happiness"] < 0.35 else 0), self._plan_pond)
         if self.creations_left > 0:
@@ -232,6 +291,8 @@ class Creature:
                 self.steps, self.doing = steps, key
                 label = next((st.label for st in steps if st.label), None)
                 felt = mind.begin(key, label)
+                if w.weather in ("rain", "snow") and key in OUTDOOR and not mind.has("rain_lover"):
+                    mind.nudge(grumpiness=0.02)                   # out in the wet again
                 if felt:
                     self.emote_({"fresh": "!", "dull": "~", "comfort": "♪"}[felt])
                 return
@@ -288,7 +349,8 @@ class Creature:
             self.mind.practice("farming", 1.5)
             self.mind.enjoy(energy=-0.04)
             self.mind.event("dug a new plot in the farm")
-        return [Step("goto", p, label="digging a new plot"), Step("do", secs=3.5, pose="work", fn=done)]
+        secs = 1.8 if self.world.has_tool("spade") else 3.5
+        return [Step("goto", p, label="digging a new plot"), Step("do", secs=secs, pose="work", fn=done)]
 
     def _plan_forage(self):
         f = min(self.world.d["forage"], key=lambda f: abs(f["x"] - self.x) + abs(f["y"] - self.y))
@@ -300,6 +362,14 @@ class Creature:
                     self.mind.did("pockets full")
                 return
             self.mind.practice("foraging", 1)
+            if item == "mushroom" and random.random() < UNUSUAL_CHANCE + 0.02 * self.mind.level("foraging"):
+                odd = random.choice(UNUSUAL)              # not one for the pot
+                self.world.take_item("mushroom") or self.world.take_item("mushroom", 1, "chest")
+                self.world.add_item(odd)
+                item = odd
+                self.say(random.choice([f"Ooh. That's not a normal mushroom.", f"A {odd}! I think?",
+                                        "This mushroom is looking at me."]), "think")
+            self.mind.saw(item)
             feel = self.mind.likes(item)
             if feel < -0.2:
                 self.mind.enjoy(happiness=-0.05, grumpiness=0.04)
@@ -309,6 +379,69 @@ class Creature:
                 self.emote_("!")
             self.mind.event(f"found a {item}" + (" (ugh)" if feel < -0.2 else ""), "found")
         return [Step("goto", p, label=f"investigating something"), Step("do", secs=1.5, pose="work", fn=done)]
+
+    def _plan_tinker(self):
+        def done():
+            recipe, line = discovery.tinker(self.world, self.mind)
+            if recipe:
+                self.emote_("!")
+                self.say(line, "say")
+            else:
+                self.emote_("?")
+        return [Step("goto", INSIDE["desk"], label="off to its desk with an idea"),
+                Step("do", secs=random.uniform(25, 45), pose="work", fn=done, label="tinkering at its desk")]
+
+    def _plan_brew(self):
+        def done():
+            outcome, item, line = discovery.brew(self.world, self.mind)
+            if outcome in ("made", "discovered", "muddle"):
+                self.mind.saw(item)
+                self.emote_("!" if outcome != "muddle" else "?")
+                if line:
+                    self.say(line, "say")
+            else:
+                self.start_effect("smoke")
+                self.emote_("~")
+        return [Step("goto", INSIDE["desk"], label="off to its mortar"),
+                Step("do", secs=random.uniform(15, 25), pose="work", fn=done, label="grinding something odd")]
+
+    def _plan_drink(self, held):
+        item = random.choice(held)
+        def done():
+            if not (self.world.take_item(item) or self.world.take_item(item, 1, "chest")):
+                return
+            kind = potions.effect_of(item)
+            self.mind.nudge(silliness=0.1, curiosity=0.05)
+            self.mind.enjoy(happiness=0.06)
+            self.mind.event(f"drank a {item} and {potions.EFFECTS[kind][1]}", "potion")
+            self.start_effect(kind)
+        return [Step("do", secs=2.5, pose="eat", fn=done, label=f"drinking a {item}")]
+
+    # ---------- potion effects (potions.py) ----------
+    def start_effect(self, kind):
+        mins = potions.EFFECTS[kind][0]
+        if kind == "homing" or kind == "blink":
+            when = time.time() + (0 if kind == "homing" else random.uniform(5, 40))
+            self.effect = {"kind": kind, "until": when + 1, "at": when}
+            return
+        self.effect = {"kind": kind, "until": time.time() + mins * 60}
+
+    def _effects(self):
+        e = self.effect
+        if not e:
+            return
+        if e["kind"] in ("blink", "homing") and time.time() >= e["at"]:
+            was = self.activity
+            self.x, self.y = float(INSIDE["rug"][0]), float(INSIDE["rug"][1])
+            self.steps, self.path, self.effect = [], [], None
+            self.emote_("!" if e["kind"] == "blink" else "♪")
+            if e["kind"] == "blink":
+                self.mind.event(f"blinked home by accident in the middle of {was}")
+                self.say(random.choice(["...how did I get here?", "I was busy!", "Not again."]), "say")
+                self.mind.nudge(silliness=0.06)
+            return
+        if time.time() > e["until"]:
+            self.effect = None
 
     def _plan_explore(self):
         places = list(SPOTS.items())
@@ -360,6 +493,8 @@ class Creature:
                 sc += 3
             if obsession and (obsession in text or any(t in obsession for t in b.tags)):
                 sc += 1.2
+            if any(self.mind.passion_in(t) for t in b.tags + [b.title]):
+                sc += 2.0                       # what it loves
             return max(0.05, sc) * random.uniform(0.6, 1.4)
         return max(books, key=score)
 
@@ -409,7 +544,7 @@ class Creature:
 
     def _plan_dance(self):
         def done():
-            self.mind.enjoy(silliness=-0.05, happiness=0.06, energy=-0.03)
+            self.mind.enjoy(silliness=-0.02, happiness=0.06, energy=-0.03)   # gets a little out of its system
         return [Step("do", secs=random.uniform(4, 8), pose="dance", fn=done, label="dancing")]
 
     def _plan_decorate(self, creation):
@@ -430,6 +565,7 @@ class Creature:
             self.world.d["mailbox"] = []
             for g in gifts:
                 item, qty = g["item"], g.get("qty", 1)
+                self.mind.saw(item)
                 got = self.world.add_item(item, qty)
                 if got < qty:                                   # pockets full: carry the rest home
                     self.world.add_item(item, qty - got, "chest")
@@ -506,39 +642,60 @@ class Creature:
         w = self.world
         day = w.d.get("day") or ""
         src = GATHERABLE[item]
-        if src == "tree":
+        if item == "pond water" and not w.has_tool("flask"):
+            return None                                   # nothing to carry it in
+        tool = {"wood": "axe", "stone": "pickaxe", "clay": "spade"}.get(item)
+        has_tool = bool(tool and w.has_tool(tool))
+        if src == "bark":                                 # moss: scraped off any tree, any time
+            spot = min((tuple(t) for t in w.d["trees"] if 0 < t[0] < W - 1 and 0 < t[1] < H - 1),
+                       key=lambda t: abs(t[0] - self.x) + abs(t[1] - self.y) + random.random() * 4, default=None)
+            if not spot:
+                return None
+        elif src == "tree":
             trees = [tuple(t) for t in w.d["trees"]
-                     if w.d["trees_used"].get(f"{t[0]},{t[1]}") != day and 0 < t[0] < 24 and 0 < t[1] < 13]
+                     if w.d["trees_used"].get(f"{t[0]},{t[1]}") != day and 0 < t[0] < W - 1 and 0 < t[1] < H - 1]
             if not trees:
                 return None
             spot = min(trees, key=lambda t: abs(t[0] - self.x) + abs(t[1] - self.y) + random.random() * 4)
         elif src == "pond":
-            sand = [(x, y) for y in range(14) for x in range(25) if w.ground(x, y) == "sand" and w.walkable(x, y)]
+            sand = [(x, y) for y in range(H) for x in range(W) if w.ground(x, y) == "sand" and w.walkable(x, y)]
             spot = random.choice(sand)
         else:
             spot = None
             for _ in range(20):
-                p = (random.randint(1, 23), random.randint(7 if src == "meadow" else 1, 12))
+                p = (random.randint(1, W - 2), random.randint(7 if src == "meadow" else 1, H - 2))
                 if w.walkable(*p) and w.ground(*p) == "grass":
                     spot = p
                     break
             if not spot:
                 return None
-        verb = {"wood": "chopping wood", "twig": "looking for twigs", "stone": "looking for stones",
-                "reed": "cutting reeds", "clay": "digging clay", "straw": "gathering dry grass"}.get(item, f"gathering {item}")
+        verb = {"wood": "chopping wood" if has_tool else "picking up fallen branches",
+                "twig": "looking for twigs", "stone": "breaking up rock" if has_tool else "looking for stones",
+                "reed": "cutting reeds", "clay": "digging clay" if has_tool else "scooping up clay with its hands",
+                "straw": "gathering dry grass", "moss": "scraping moss off a tree",
+                "pond water": "filling its flask at the pond"}.get(item, f"gathering {item}")
         def done():
             if src == "tree":
                 w.d["trees_used"][f"{spot[0]},{spot[1]}"] = day
-            luck = {"tree": 1.0, "pond": 0.9, "meadow": 0.8, "ground": 0.6}[src]
+            luck = {"tree": 1.0, "pond": 0.9, "meadow": 0.8, "ground": 0.6, "bark": 0.8}[src]
             if item in ("reed", "straw") and w.season == "winter":
                 luck = 0.1
+            if tool:          # without the right tool it's slow going: fallen branches, pebbles, handfuls
+                luck = 1.0 if has_tool else {"wood": 0.55, "stone": 0.6, "clay": 0.5}[item]
+            if item == "pond water":
+                luck = 1.0
             n = (1 + (random.random() < 0.4 + 0.1 * self.mind.level("foraging"))) if random.random() < luck else 0
+            if n and has_tool:
+                n += 1
+            elif n and tool:
+                n = 1
             got = w.add_item(item, n) if n else 0
             if n and not got:
                 self.mind.did("pockets full")
             if got:
                 self.mind.practice("foraging", 1)
                 self.mind.event(f"gathered {got} {item}")
+                self.mind.saw(item)
                 self.emote_("!")
             self.mind.enjoy(energy=-0.03)
         return [Step("goto", spot, label=verb), Step("do", secs=4, pose="work", fn=done)]
@@ -577,6 +734,7 @@ class Creature:
         def done():
             if any(w.inventory.get(k, 0) < v for k, v in recipe["materials"].items()):
                 self.mind.event(f"tried to build a {recipe['name']} but was missing something")
+                self.mind.nudge(happiness=-0.05, grumpiness=0.08)
                 return
             spot = tile
             if not tool and (spot in w.blocked() or not w._reachable_after(spot)):

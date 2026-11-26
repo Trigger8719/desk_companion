@@ -139,6 +139,7 @@ def interest_topics(state, n):
     topics = []
     if state.get("want_to_read"):
         topics.append(state["want_to_read"])
+    topics += [p for p in state.get("passions", []) if p not in topics]      # what it loves, first
     ranked = sorted(state.get("interests", {}).items(), key=lambda kv: -kv[1])
     subjects = [k for k, _ in ranked if k not in ACTIVITY_WORDS]
     activities = [k for k, _ in ranked if k in ACTIVITY_WORDS]

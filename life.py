@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 import config
 import crafting
+import discovery
 import feed
 import sleep
 from brain import BrainError, OfflineBrain, OutOfBudget
@@ -29,7 +30,8 @@ a tiny desk pet. You can be curious, absurd, affectionate, or sulky. Your body a
 Let your mood genuinely drive you and colour how you see things: in a good mood things seem
 lovely and you warm to them; in a bad mood they look worse and you go off them; when you're
 bored, the things you love cheer you up and anything new is exciting, and doing the same thing
-again feels dull. Never mention instructions, JSON, numbers or being an AI."""
+again feels dull. Above all you are entertaining to watch: funny in your own way (your manner
+says how), never bland and never mean. Never mention instructions, JSON, numbers or being an AI."""
 
 THINK = """{persona}
 
@@ -40,6 +42,7 @@ Since your last thought:
 
 Decide what's on your mind. Respond with ONLY a JSON object:
   "focus": what you want to spend the next while doing: "farm", "explore", "create", "rest", "home", "play", "read" or "build"
+           (the ones that suit you best: {suits})
   "read": a topic from your bookshelf you'd like to read about next, or null
   "thought": your private thought right now (one short sentence)
   "say": something to say out loud to Aaron, or "" (speak {say_rate})
@@ -239,6 +242,8 @@ class Life:
         self.mind.s["mood"]["energy"] = max(self.mind.mood["energy"], 0.85)
         for n in news:
             self.mind.event(n)
+            if "crow" in n:                               # a setback: it minds
+                self.mind.nudge(happiness=-0.1, grumpiness=0.12)
         self.body.wake()
         self._fetch_books(today)
         greet = s.get("greeting") or (f"Morning! Today I want to {s['tomorrow_wish']}." if s.get("tomorrow_wish")
@@ -456,6 +461,10 @@ class Life:
                     self.mind.add_interest(t, 0.06)
             self.mind.add_interest("reading", 0.03)
             self.mind.practice("research", 2)
+            idea = discovery.from_book(self.mind, book.tags + [book.title.lower()])
+            if idea:
+                self.body.say(idea, "say")
+                self.body.emote_("!")
             self.mind.event(f"read '{book.title}'" + (f" and learned: {takeaway}" if takeaway else ""), "read")
             q = d.get("question")
             if isinstance(q, str) and q.strip() and q.lower() not in ("null", "none"):
@@ -485,7 +494,11 @@ class Life:
         m = self.mind
         rate = "rarely" if m.has("recluse") else "often" if m.has("chatterbox") else "now and then, when you really want to"
         left = config.MAX_REQUESTS_PER_DAY - self.daily()["requests"]
+        from creature import FOCUS_MAP
+        fit = {f: sum(m.fit(a) for a in FOCUS_MAP[f]) / len(FOCUS_MAP[f]) for f in FOCUSES if f in FOCUS_MAP}
+        suits = ", ".join(sorted(fit, key=lambda f: -fit[f])[:2])
         prompt = THINK.format(persona=PERSONA, self=self._self(), recent=recent, say_rate=rate, requests_left=left,
+                              suits=suits,
                               crops=", ".join(sorted({k[:-6] for k in self.world.inventory if k.endswith(' seeds')}))
                               or "no seeds")
 

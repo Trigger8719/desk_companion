@@ -13,7 +13,7 @@
 
 Controls: tap the creature to pat it, tap the mailbox (or Gift) to leave a present or
 grant one of its requests, drag things it has built or made to move them, Chat / Enter
-to talk, Info / Tab for its inner life (tap again for its things), Esc to close, Ctrl+Q to quit.
+to talk, Info / Tab for its inner life (tap again for its things, then its discoveries), Esc to close, Ctrl+Q to quit.
 """
 
 import argparse
@@ -56,9 +56,11 @@ def main():
     ap.add_argument("--you", choices=("away", "requests", "attentive"), default="away",
                     help="in the simulation: do nothing, grant most requests most days, or pat/chat/grant all")
     ap.add_argument("--compare", action="store_true", help="with --simulate: three lives side by side, checked against the balance targets")
+    ap.add_argument("--diversity", action="store_true", help="with --simulate: eight lives, checked for variety")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--sim-dir")
     ap.add_argument("--sim-summary", help=argparse.SUPPRESS)   # used by --compare
+    ap.add_argument("--sim-manner", help=argparse.SUPPRESS)    # used by --diversity
     ap.add_argument("--frames", type=int, default=0, help=argparse.SUPPRESS)  # headless testing
     args = ap.parse_args()
 
@@ -68,10 +70,13 @@ def main():
         return
     if args.simulate:
         import simulate
+        if args.diversity:
+            sys.exit(0 if simulate.diversity(args.simulate, seed=args.seed or 1) else 1)
         if args.compare:
             sys.exit(0 if simulate.compare(args.simulate, seed=args.seed or 1) else 1)
         ok = simulate.run(args.simulate, from_save=args.sim_from_save, you=args.you,
-                          seed=args.seed, sim_dir=args.sim_dir, summary_path=args.sim_summary)
+                          seed=args.seed, sim_dir=args.sim_dir, summary_path=args.sim_summary,
+                          manner=args.sim_manner)
         sys.exit(0 if ok else 1)
 
     if args.feed:
@@ -146,7 +151,7 @@ def main():
                     view.typing = ""
                     view.panel = 0
                 elif ev.key in (pygame.K_TAB, pygame.K_i):
-                    view.panel = (view.panel + 1) % 3
+                    view.panel = (view.panel + 1) % 4
                 elif ev.key == pygame.K_ESCAPE:
                     view.panel = 0
                     view.gift_menu = False
@@ -174,7 +179,7 @@ def main():
                 elif hit("info"):
                     view.panel = 0 if view.panel else 1
                 elif view.panel:
-                    view.panel = (view.panel + 1) % 3
+                    view.panel = (view.panel + 1) % 4
                 elif view.creature_hit(life, pos):
                     life.pat()
                 elif view.mailbox_hit(pos):

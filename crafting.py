@@ -1,7 +1,14 @@
-"""Building things from recipes, only when the creature actually needs them.
+"""Recipes: discovered, never given. Built only when the creature actually needs them.
 
-Recipes live in recipes.json (edit or add to it; it's re-read when it changes).
+Recipes live in recipes.json (edit or add to it; it's re-read when it changes). Every recipe
+belongs to one skill's tree and has to be DISCOVERED before it can be made (see discovery.py):
+by tinkering with its materials, reading about it, finding something new, or experimenting.
 Each recipe:
+
+    tree       which tree: building, gathering (the foraging skill), alchemy, farming, art
+    level      level of that tree's skill needed before it can be discovered at all
+    after      ["recipe", ...] that must be known first: the tree's branches
+    hint       how it tends to be found: tinker, read, find or experiment
 
     name       what it's called
     desc       a few words about it
@@ -9,12 +16,15 @@ Each recipe:
     materials  {"item": count}  taken from its pockets and chest. Things in world.GATHERABLE
                (wood, twig, stone, reed, clay, straw) it finds itself; anything else it has
                to ask Aaron for (max 2 requests a day)
-    skill      building level needed (levels come from practice)
+    skill      (old name for level; still read)
     max        how many of it can exist at once
-    place      "house", "garden", "farm", "pond", or "tool" (carried, not placed)
+    place      "house", "garden", "farm", "pond", "tool" (carried, not placed) or "brew"
+               (a potion made at the mortar and kept in its pockets; see potions.py)
     secs       how long building takes
     effect     what it does: storage (+amount chest slots), pockets (+amount pocket slots),
-               watering_can, sprinkler, scarecrow, compost, bird_feeder, lantern, seat, beauty
+               watering_can, sprinkler, scarecrow, compost, bird_feeder, lantern, seat, beauty,
+               axe / pickaxe / spade (better gathering), flask (carries pond water),
+               mortar (brewing), potion (a brew; "potion" names its effect)
     amount     number used by storage / pockets
 """
 
@@ -22,12 +32,14 @@ import json
 import time
 
 import config
-from world import CROPS, FOOD, GATHERABLE
+from world import CROPS, FOOD, GATHERABLE, UNUSUAL
 
 RECIPE_FILE = config.BASE_DIR / "recipes.json"
 EFFECTS = {"storage", "pockets", "watering_can", "sprinkler", "scarecrow", "compost", "bird_feeder",
-           "lantern", "seat", "beauty"}
-PLACES = {"house", "garden", "farm", "pond", "tool"}
+           "lantern", "seat", "beauty", "axe", "pickaxe", "spade", "flask", "mortar", "potion"}
+PLACES = {"house", "garden", "farm", "pond", "tool", "brew"}
+TREES = {"building": "building", "gathering": "foraging", "alchemy": "alchemy", "farming": "farming",
+         "art": "art"}                        # tree -> the skill whose level opens it
 JUNK = {"red leaf", "feather", "dandelion", "snail shell", "lost button", "icicle", "holly sprig"}
 
 _cache = {"mtime": None, "recipes": [], "errors": []}
@@ -56,6 +68,10 @@ def recipes():
             r["materials"] = {str(k).lower(): max(1, int(v)) for k, v in r["materials"].items()}
             r.setdefault("need", "beauty")
             r.setdefault("skill", 0)
+            r["level"] = int(r.get("level", r["skill"]))
+            r["tree"] = r.get("tree") if r.get("tree") in TREES else "building"
+            r["after"] = [str(a).lower() for a in r.get("after") or []]
+            r.setdefault("hint", "tinker")
             r.setdefault("max", 1)
             r.setdefault("secs", 15)
             r.setdefault("desc", "")
@@ -78,10 +94,22 @@ def get(name):
     return next((r for r in recipes() if r["name"] == name), None)
 
 
-def known(mind):
-    """Recipes its building skill allows."""
-    lvl = mind.level("building")
-    return [r for r in recipes() if r["skill"] <= lvl]
+def known(mind, brews=False):
+    """Recipes it has discovered (things to build; or with brews=True, its potions)."""
+    have = set(mind.s.get("recipes_known", []))
+    return [r for r in recipes() if r["name"] in have and (r["place"] == "brew") == brews]
+
+
+def tree_level(mind, tree):
+    return mind.level(TREES.get(tree, "building"))
+
+
+def discoverable(mind):
+    """Recipes it could work out next: not known yet, its skill in that tree is high enough,
+    and the recipes they build on are known."""
+    have = set(mind.s.get("recipes_known", []))
+    return [r for r in recipes() if r["name"] not in have and tree_level(mind, r["tree"]) >= r["level"]
+            and all(a in have for a in r["after"])]
 
 
 # ---------------------------------------------------------------------------
@@ -104,6 +132,14 @@ def needs(world, mind):
     stuff = sum(v for k, v in list(world.inventory.items()) + list(world.chest.items())
                 if k in JUNK or k in CROPS)
     out["too much stuff"] = min(1.0, max(0.0, (stuff - 6) / 10))
+    # tools and the alchemy kit: wanted when it keeps needing what they help with
+    def hard_to_get(item):
+        return sum(v for r in known(mind) for k, v in r["materials"].items() if k == item and not world.have(k))
+    out["wood"] = 0.3 + 0.15 * min(4, hard_to_get("wood")) if not world.has_tool("axe") else 0
+    out["stone"] = 0.3 + 0.15 * min(4, hard_to_get("stone")) if not world.has_tool("pickaxe") else 0
+    out["clay"] = 0.3 + 0.15 * min(4, hard_to_get("clay")) if not world.has_tool("spade") else 0
+    odd = sum(v for k, v in list(world.inventory.items()) + list(world.chest.items()) if k in UNUSUAL)
+    out["curiosity"] = min(1.0, 0.25 + 0.3 * m["curiosity"] + 0.25 * odd)
     out["beauty"] = min(1.0, 0.15 + 0.25 * mind.level("art") + 0.4 * mind.interest("art")) * \
         (0.5 + m["happiness"] * 0.5)
     return out
@@ -122,7 +158,10 @@ def missing(recipe, world):
     return {k: v - world.have(k) for k, v in recipe["materials"].items() if world.have(k) < v}
 
 
-def gatherable(item):
+def gatherable(item, world=None):
+    """Can it get this itself? Pond water needs something to carry it in."""
+    if item == "pond water":
+        return world is not None and world.has_tool("flask")
     return item in GATHERABLE
 
 
@@ -162,4 +201,10 @@ def describe(world, mind):
     know = [f"{r['name']} ({', '.join(f'{v} {k}' for k, v in r['materials'].items())})" for r in known(mind)]
     if know:
         lines.append("Recipes you know: " + "; ".join(know) + ".")
+    brews = [f"{r['name']} ({' + '.join(r['materials'])})" for r in known(mind, brews=True)]
+    if brews:
+        lines.append("Brews you know: " + "; ".join(brews) + ".")
+    left = len(discoverable(mind))
+    if left:
+        lines.append(f"There are things you could still work out ({left}), by tinkering, reading or experimenting.")
     return "\n".join(lines)
