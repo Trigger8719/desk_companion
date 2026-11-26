@@ -41,7 +41,8 @@ Since your last thought:
 {recent}
 
 Decide what's on your mind. Respond with ONLY a JSON object:
-  "focus": what you want to spend the next while doing: "farm", "explore", "create", "rest", "home", "play", "read" or "build"
+  "focus": what you want to spend the next while doing: "farm", "explore", "create", "rest", "home", "play", "read",
+           "build", "fish" or "cook"
            (the ones that suit you best: {suits})
   "read": a topic from your bookshelf you'd like to read about next, or null
   "thought": your private thought right now (one short sentence)
@@ -53,6 +54,41 @@ Decide what's on your mind. Respond with ONLY a JSON object:
   "request": {{"item": ..., "qty": 1-5, "reason": short}} if you truly want Aaron to bring you
              something, or null ({requests_left} requests left today; don't waste them)
   "mood_shift": small changes, e.g. {{"happiness": 0.05}}"""
+
+REFLECT = """{persona}
+
+{self}
+
+A MOMENT TO REFLECT. Something just happened that matters to you:
+{moments}
+
+Think about how this changes you, if it does. Most moments change little; some change a lot.
+Here is your character sheet as it stands (your own words; empty fields are yours to fill in):
+{sheet}
+
+Edit it to fit who you're becoming. Keep what's funny, keep your contradictions, and don't
+mellow out into someone nice and bland: stay entertaining. New catchphrases and running jokes
+should come out of what actually happens to you.
+Respond with ONLY a JSON object:
+  "thought": what goes through your head right now, one sentence in your voice
+  "sheet": {{field: new value}} for only the fields that change (lists for catchphrases,
+           running_jokes and pet_peeves, up to 3 each), or {{}}. Fields: {fields}
+  "temperament": how this shifts who you are, each value between -0.06 and 0.06, keys from
+                 {keys}, or {{}}
+  "opinion": {{"thing": ..., "feeling": "like" or "dislike", "strength": 0-1}} or null"""
+
+BOTTLE = """{persona}
+
+{self}
+
+A MESSAGE IN A BOTTLE. You've just fished an old bottle out of your pond, with a note rolled
+up inside. Write the note: it could be from anyone or anything, anywhere, any time (a lost
+sailor, a frog with ambitions, the moon, someone a hundred years ago). Make it funny, odd or
+mysterious, at most 70 words. Then your reaction, in your own manner.
+Respond with ONLY a JSON object:
+  "from": who wrote it, a few words
+  "note": the note itself (at most 70 words)
+  "reaction": what you say about it, one sentence"""
 
 CHAT = """{persona}
 
@@ -117,7 +153,7 @@ Respond with ONLY a JSON object:
   "content": the work itself (at most {words} words)
   "finding": the one conclusion you reached, one sentence
   "thought": how you feel about it, one sentence"""
-FOCUSES = ("farm", "explore", "create", "rest", "home", "play", "read", "build")
+FOCUSES = ("farm", "explore", "create", "rest", "home", "play", "read", "build", "fish", "cook")
 
 
 class Job:
@@ -244,6 +280,7 @@ class Life:
             self.mind.event(n)
             if "crow" in n:                               # a setback: it minds
                 self.mind.nudge(happiness=-0.1, grumpiness=0.12)
+                self.mind.s["notable"] = (self.mind.s.get("notable", []) + [n])[-5:]
         self.body.wake()
         self._fetch_books(today)
         greet = s.get("greeting") or (f"Morning! Today I want to {s['tomorrow_wish']}." if s.get("tomorrow_wish")
@@ -339,15 +376,20 @@ class Life:
             if self.body.wants_create:
                 self.body.wants_create = False
                 self._create()
+            if self.body.wants_note:
+                self.body.wants_note = False
+                self._bottle_note()
+            if self.mind.s.get("notable") and self._reflect_due():
+                self._reflect()
             if self.body.wants_read:
                 book_id, self.body.wants_read = self.body.wants_read, None
                 self._research(book_id)
-        self.body.reads_left = config.MAX_READS_PER_DAY - self.daily()["reads"]
+        self.body.reads_left = self.mind.reads_per_day() - self.daily()["reads"]
         self.body.creations_left = self.creation_allowance() - self.daily()["creations"]
         if awake and not self.body.asleep_for_night and self.mind.s["name"]:
             self._ask_for_project_parts()
 
-        if time.time() - self.last_save > 30:
+        if time.time() - self.last_save > self.SAVE_EVERY:
             self.save()
 
     def save(self):
@@ -367,7 +409,7 @@ class Life:
     def daily(self):
         return self.mind.daily(self.world.d.get("day") or self.today())
 
-    def _self(self):
+    def _self(self, compact=False):
         world = self.world.describe(self.clock) + " " + self.library.describe()
         reads = sorted(self.mind.s["reading"].values(), key=lambda r: r.get("last", 0))[-3:]
         if reads:
@@ -381,7 +423,7 @@ class Life:
         reqs = self.mind.open_requests()
         if reqs:
             world += "\nYou've asked Aaron for: " + ", ".join(f"{r['qty']} {r['item']}" for r in reqs) + "."
-        return self.mind.describe(world)
+        return self.mind.describe(world, compact=compact)
 
     # ---------- asking Aaron for things ----------
     def request(self, item, qty=1, reason=""):
@@ -431,7 +473,7 @@ class Life:
 
     def _research(self, book_id):
         book = self.library.get(book_id)
-        if not book or self.daily()["reads"] >= config.MAX_READS_PER_DAY:
+        if not book or self.daily()["reads"] >= self.mind.reads_per_day():
             return
         self.daily()["reads"] += 1
         past = self.mind.s["reading"].get(book.id)
@@ -461,7 +503,7 @@ class Life:
                     self.mind.add_interest(t, 0.06)
             self.mind.add_interest("reading", 0.03)
             self.mind.practice("research", 2)
-            idea = discovery.from_book(self.mind, book.tags + [book.title.lower()])
+            idea = discovery.from_book(self.mind, book.tags + [book.title.lower()], self.world)
             if idea:
                 self.body.say(idea, "say")
                 self.body.emote_("!")
@@ -497,7 +539,8 @@ class Life:
         from creature import FOCUS_MAP
         fit = {f: sum(m.fit(a) for a in FOCUS_MAP[f]) / len(FOCUS_MAP[f]) for f in FOCUSES if f in FOCUS_MAP}
         suits = ", ".join(sorted(fit, key=lambda f: -fit[f])[:2])
-        prompt = THINK.format(persona=PERSONA, self=self._self(), recent=recent, say_rate=rate, requests_left=left,
+        prompt = THINK.format(persona=PERSONA, self=self._self(compact=True), recent=recent, say_rate=rate,
+                              requests_left=left,
                               suits=suits,
                               crops=", ".join(sorted({k[:-6] for k in self.world.inventory if k.endswith(' seeds')}))
                               or "no seeds")
@@ -573,6 +616,76 @@ class Life:
         m = self.mind
         great = (m.mood["happiness"] > 0.65 and m.mood["energy"] > 0.35) or m.has("artist")
         return min(config.MAX_CREATIONS_PER_DAY, 2 + (1 if great else 0))
+
+    SAVE_EVERY = 30                  # seconds (the simulation saves less often)
+
+    # ---------- moments of reflection: the AI reshapes its character ----------
+    REFLECT_GAP = 90 * 60            # seconds between reflections, at least
+    REFLECTS_PER_DAY = 3
+
+    def _reflect_due(self):
+        return ("reflect" not in self.busy and time.time() - self.mind.s.get("last_reflect", 0) > self.REFLECT_GAP
+                and self.daily().get("reflections", 0) < self.REFLECTS_PER_DAY)
+
+    def _reflect(self):
+        """After notable moments, the deep model reflects on how they change it: its character
+        sheet and (within the weekly cap) its temperament. See mind.py, 'Its character'."""
+        m = self.mind
+        moments = "\n".join("- " + t for t in m.s["notable"][-3:])
+        m.s["notable"], m.s["last_reflect"] = [], time.time()
+        self.daily()["reflections"] = self.daily().get("reflections", 0) + 1
+        m.s["reflections_total"] = m.s.get("reflections_total", 0) + 1
+        from mind import MOOD_KEYS, SHEET_FIELDS
+        prompt = REFLECT.format(persona=PERSONA, self=self._self(), moments=moments, sheet=m.sheet_for_editing(),
+                                fields=", ".join(SHEET_FIELDS), keys=", ".join(k for k in MOOD_KEYS if k != "energy"))
+
+        def work(brain):
+            return brain.think("deep", prompt, [{"role": "user", "content": "Reflect."}])
+
+        def apply(r):
+            changed = m.update_sheet(r.get("sheet"), self.clock.now().date().isoformat())
+            sleep.apply_temperament(m.s, r.get("temperament"), 0.06, cap=True)
+            m.apply({"opinion": r.get("opinion")})
+            thought = str(r.get("thought") or "").strip()
+            if thought:
+                self.body.say(thought[:160], "think")
+                m.journal("reflected", thought + (f" (changed: {', '.join(changed)})" if changed else ""))
+
+        def fail(e):
+            pass                                          # it'll reflect next time something happens
+        self.submit(Job("reflect", work, apply, fail))
+
+    def _bottle_note(self):
+        """It fished up a message in a bottle: the AI writes what the note says."""
+        m = self.mind
+        prompt = BOTTLE.format(persona=PERSONA, self=self._self())
+
+        def work(brain):
+            return brain.think("voice", prompt, [{"role": "user", "content": "Unroll the note."}])
+
+        def apply(r):
+            who = str(r.get("from") or "someone").strip()[:60]
+            note = str(r.get("note") or "").strip()
+            if not note:
+                return
+            folder = config.CREATIONS_DIR / "bottles"
+            folder.mkdir(parents=True, exist_ok=True)
+            safe = "".join(c for c in who.lower() if c.isalnum() or c == " ").strip().replace(" ", "_")[:30] or "note"
+            path = folder / f"{datetime.now():%Y%m%d_%H%M}_{safe}.txt"
+            path.write_text(f"A message in a bottle, from {who}\n(fished out of the pond by {m.s['name']}, "
+                            f"{datetime.now():%d %b %Y})\n\n{note}\n", encoding="utf-8")
+            m.s["creations"] = (m.s["creations"] + [{"t": time.time(), "kind": "message in a bottle", "title": f"From {who}",
+                                                     "topic": "", "file": str(path.relative_to(config.CREATIONS_DIR))}])[-100:]
+            m.event(f"fished a message in a bottle out of the pond, from {who}: \"{note[:100]}\"", "bottle")
+            m.nudge(curiosity=0.1, happiness=0.08)
+            m.add_interest("fishing", 0.05)
+            if r.get("reaction"):
+                self.body.say(str(r["reaction"])[:160], "say")
+            self.notice(f"{m.s['name']} found a message in a bottle (from {who})", 10)
+
+        def fail(e):
+            m.event("fished an old bottle out of the pond, but the note inside was too soggy to read")
+        self.submit(Job("bottle", work, apply, fail), "reading a soggy note...")
 
     def _create(self):
         m, d = self.mind, self.daily()

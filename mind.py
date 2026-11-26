@@ -33,6 +33,16 @@ core itself moves a little towards how it's been living (CORE_SETTLE), so lastin
 happens slowly. Every creature lives on the same farm; without this, the farm's shared
 ups and downs pulled them all into the same personality within weeks.
 
+Its character, in its own words
+-------------------------------
+Most of who it is lives in a character sheet the AI writes and keeps (SHEET_FIELDS): its
+voice, catchphrases, running jokes, pet peeves, what it's preoccupied with, what it thinks
+of Aaron, and what's changed lately. It's written at hatching, edited a little each night,
+and after notable moments (a discovery, a disaster, a gift, an ignored request, a crow
+raid) the deep model reflects on how that changes it: the sheet changes, and so do the
+numbers underneath (temperament), within the weekly cap. The numbers are the ballast;
+the sheet is the character. See life._reflect and sleep.py.
+
 Mood colours what it learns
 ---------------------------
 How it felt while doing something (its mood at the time) is added up per activity
@@ -75,13 +85,19 @@ QUIRKS = {
     "bookworm":         ("always has its nose in a book",      {"read": 2.2, "explore": 0.8}),
     "tinkerer":         ("always building something",          {"build": 1.9, "gather": 1.5, "plan": 1.5, "tinker": 1.6}),
     "alchemist":        ("forever brewing something odd",      {"brew": 2.2, "tinker": 1.2, "drink": 1.4}),
+    "angler":           ("happiest with a line in the water",  {"fish": 2.2, "pond": 1.2}),
+    "chef":             ("always cooking something",           {"cook": 2.2, "eat": 1.2}),
+    "prospector":       ("can't stop digging for treasure",    {"mine": 2.2, "clear": 1.5}),
+    "smith":            ("loves the heat of the forge",        {"smith": 2.2}),
+    "stargazer":        ("always looking up",                  {"stargaze": 2.2, "read": 1.2}),
 }
 # Quirks that grow out of habits (see sleep.py): the activity that earns each one. Only things
 # with substance, that it makes, grows, finds or learns from (and so can ask for things for):
 # not wandering about, lounging, napping or sitting by the pond, which every creature does
 # plenty of on a small farm. Those quirks still come at birth or from weekend dreams.
 HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "create": "artist",
-                "read": "bookworm", "build": "tinkerer", "eat": "gourmand", "brew": "alchemist"}
+                "read": "bookworm", "build": "tinkerer", "eat": "gourmand", "brew": "alchemist",
+                "fish": "angler", "cook": "chef", "mine": "prospector", "smith": "smith", "stargaze": "stargazer"}
 
 # --- repetition and novelty (see the top of this file) ---
 FEEL_UNIT = 0.03             # happiness from an ordinary pleasant change
@@ -122,15 +138,30 @@ ARCHETYPES = {
 CREEP = 0.00006              # per minute: how fast temperament follows its mood (about 3% of the gap a day)
 CORE_PULL = 0.05             # per night: share of the way back towards its core
 CORE_SETTLE = 0.15           # per weekend: share of the way the core moves towards its temperament
-WEEKLY_NUDGE_CAP = 0.15      # the AI's nightly nudges can move a trait this much a week, at most
+WEEKLY_NUDGE_CAP = 0.3       # the AI's nudges (nightly and reflections) can move a trait this much a week
 
-SKILLS = ["farming", "foraging", "building", "art", "research", "alchemy"]
+# --- its character sheet, written and kept by the AI (see the top of this file) ---
+SHEET_FIELDS = {             # field: (what it is, list or not)
+    "voice": ("how you talk, in a line: your comic style, rhythm, favourite kinds of words", False),
+    "catchphrases": ("things you say a lot (up to 3)", True),
+    "running_jokes": ("jokes and bits you keep coming back to (up to 3)", True),
+    "pet_peeves": ("small things that drive you up the wall (up to 3)", True),
+    "preoccupation": ("what's on your mind these days", False),
+    "about_aaron": ("what you make of Aaron", False),
+    "lately": ("how you've changed as a character lately, in a line of your own words", False),
+}
+NOTABLE = {"discovered", "gift", "request", "built", "catch", "bottle", "potion", "skill", "setback",
+           "changed mind", "grew", "place"}   # event kinds worth reflecting on
+
+SKILLS = ["farming", "foraging", "building", "art", "research", "alchemy", "fishing", "cooking", "mining", "smithing"]
 # Which interest makes which activity more attractive.
 # Filler (wandering about, lounging at home, sitting by the pond) doesn't build interests: every
 # creature does plenty of it on a small farm, and an interest in it only fed more of it.
 ACTIVITY_INTEREST = {"farm": "farming", "forage": "foraging", "gather": "foraging",
                      "read": "reading", "create": "art", "build": "building", "plan": "building",
-                     "dance": "dancing", "eat": "food", "tinker": "building", "brew": "alchemy"}
+                     "dance": "dancing", "eat": "food", "tinker": "building", "brew": "alchemy",
+                     "fish": "fishing", "cook": "cooking", "mine": "mining", "clear": "mining", "smith": "smithing",
+                     "stargaze": "the stars"}
 FILLER_TOPICS = {"exploring", "wandering", "the pond", "pond", "home", "resting", "napping"}
 INTEREST_BUDGET = 3.0        # interests compete: if they add up to more, all are scaled down
 # Temperament shapes what it reaches for: (trait, flip) per activity, flip = the opposite end.
@@ -141,7 +172,10 @@ TEMPER_AFFINITY = {"read": ("curiosity", False), "forage": ("curiosity", False),
                    "build": ("silliness", True), "plan": ("silliness", True),
                    "farm": ("curiosity", True), "water": ("curiosity", True), "plant": ("curiosity", True),
                    "pond": ("grumpiness", False), "home": ("grumpiness", False),
-                   "tinker": ("silliness", True), "brew": ("silliness", False)}
+                   "tinker": ("silliness", True), "brew": ("silliness", False),
+                   "fish": ("curiosity", True), "cook": ("grumpiness", True),
+                   "mine": ("silliness", True), "clear": ("silliness", True), "smith": ("silliness", True),
+                   "stargaze": ("curiosity", False), "ride": ("silliness", False), "play": ("silliness", False)}
 MAX_QUIRKS = 4
 
 
@@ -181,6 +215,10 @@ def fresh_state():
         "knowledge": [],                           # findings from its own research
         "passions": [],                            # subjects it has come to love (see sleep._passions)
         "recipes_known": [],                       # recipes it has discovered (see discovery.py)
+        "sheet": {},                               # its character, written by the AI (SHEET_FIELDS)
+        "sheet_log": [],                           # [{"day", "field", "was", "now"}]: how it changed
+        "notable": [],                             # recent notable moments, waiting to be reflected on
+        "last_reflect": 0,                         # when it last reflected
         "seen_items": [],                          # every kind of thing it has ever had
         "wondering": {},                           # new things it's wondering what to do with -> when found
         "core": {k: v for k, v in temperament.items() if k != "energy"},   # its nature (see the top)
@@ -239,7 +277,7 @@ class Mind:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
         tmp = config.STATE_FILE.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.s, f, indent=1)
+            f.write(json.dumps(self.s, indent=1))
         os.replace(tmp, config.STATE_FILE)
 
     def journal(self, kind, text):
@@ -277,6 +315,11 @@ class Mind:
         if self.s.get("passions") and activity in ("read", "create"):
             w *= 1.3                                    # it has things it wants to know and make
         return w
+
+    def reads_per_day(self):
+        """A curious creature reads up to MAX_READS_PER_DAY books a day; an incurious one 2."""
+        c = self.s["temperament"]["curiosity"]
+        return max(2, min(config.MAX_READS_PER_DAY, 2 + round(4 * (c - 0.2))))
 
     def fit(self, activity):
         """How well an activity suits its temperament and quirks, 0..1 (0.6 when neither says)."""
@@ -457,6 +500,8 @@ class Mind:
         self.s["today"] = self.s["today"][-config.MAX_TODAY_EVENTS:]
         if journal_kind:
             self.journal(journal_kind, text)
+        if journal_kind in NOTABLE:
+            self.s["notable"] = (self.s.get("notable", []) + [text[:160]])[-5:]
 
     def add_chat(self, role, content):
         self.s["chat"].append({"role": role, "content": content[:600]})
@@ -591,6 +636,52 @@ class Mind:
             self.s["manner"] = self.manner_for(self.s["core"])
         return self.s["manner"]
 
+    # ---------- its character sheet ----------
+    def update_sheet(self, changes, day=None):
+        """Merge the AI's edits into its character sheet. Returns change lines."""
+        if not isinstance(changes, dict):
+            return []
+        sheet, out = self.s.setdefault("sheet", {}), []
+        for k, v in changes.items():
+            if k not in SHEET_FIELDS or v in (None, "", [], "null"):
+                continue
+            if SHEET_FIELDS[k][1]:
+                v = [str(x).strip()[:70] for x in (v if isinstance(v, list) else [v]) if str(x).strip()][:3]
+            else:
+                v = str(v).strip()[:160]
+            if v and v != sheet.get(k):
+                was = sheet.get(k)
+                sheet[k] = v
+                self.s["sheet_log"] = (self.s.get("sheet_log", []) + [
+                    {"day": day or date.today().isoformat(), "field": k, "was": was, "now": v}])[-30:]
+                out.append(k.replace("_", " "))
+        return out
+
+    def sheet_text(self, compact=False):
+        """The sheet for a prompt. Compact (for the frequent quick thoughts): voice, one
+        catchphrase, preoccupation."""
+        sh = self.s.get("sheet") or {}
+        if not sh:
+            return ""
+        if compact:
+            bits = [f"voice: {sh['voice']}" if sh.get("voice") else "",
+                    f"now and then (not every time) says \"{random.choice(sh['catchphrases'])}\""
+                    if sh.get("catchphrases") else "",
+                    f"preoccupied with {sh['preoccupation']}" if sh.get("preoccupation") else ""]
+            return "Your character: " + "; ".join(b for b in bits if b) + "."
+        lines = []
+        for k, (what, is_list) in SHEET_FIELDS.items():
+            v = sh.get(k)
+            if v:
+                lines.append(f"  {k.replace('_', ' ')}: " + ("; ".join(f'"{x}"' if k == "catchphrases" else x for x in v)
+                                                              if is_list else v))
+        return ("Your character (your own words; use catchphrases now and then, not in everything you say):\n"
+                + "\n".join(lines))
+
+    def sheet_for_editing(self):
+        sh = self.s.get("sheet") or {}
+        return json.dumps({k: sh.get(k, [] if SHEET_FIELDS[k][1] else "") for k in SHEET_FIELDS}, ensure_ascii=False)
+
     def manner_line(self):
         m, patch = self.manner(), self.s.get("manner_patch")
         line = f"Your manner: {m}, {MANNERS[m]}."
@@ -598,16 +689,25 @@ class Mind:
             line += f" Lately you're going through a {patch} patch ({MANNERS[patch].split(':')[0]})."
         return line + " Speak and think in this voice."
 
-    def settle_manner(self, weekend=False):
+    def settle_manner(self, weekend=False, proposed=None):
         """Nightly: a passing patch of another manner when its temperament has pointed there for
         a few nights. At the weekend the core has moved, so its manner itself may change.
         Returns change lines."""
         out, now = [], self.manner_for()
         self.s["manner_watch"] = (self.s.get("manner_watch", []) + [now])[-MANNER_NIGHTS:]
         if weekend:
+            # The AI can say it has become a different sort of character; that takes if its
+            # temperament points the same way, or if it says so two weekends running.
+            # Otherwise the core alone decides, after MANNER_WEEKENDS weekends.
             new = self.manner_for(self.s["core"])
+            ai = proposed if proposed in MANNERS and proposed != self.manner() else None
+            last_ai = self.s.get("manner_proposed")
+            self.s["manner_proposed"] = ai
+            if ai and (ai in (new, self.manner_for()) or ai == last_ai):
+                new = ai
+                self.s["manner_weekends"] = [new] * MANNER_WEEKENDS
             self.s["manner_weekends"] = (self.s.get("manner_weekends", []) + [new])[-MANNER_WEEKENDS:]
-            if new != self.manner() and self.s["manner_weekends"] == [new] * MANNER_WEEKENDS:
+            if new != self.manner() and self.s["manner_weekends"][-MANNER_WEEKENDS:] == [new] * MANNER_WEEKENDS:
                 out.append(f"became {new} (was {self.manner()})")
                 self.event(f"I think I've become a bit of a {new} sort")
                 self.s["manner"] = new
@@ -628,7 +728,7 @@ class Mind:
             seen[a] = k
         return "; ".join(f"{a} {words[k]}" for a, k in seen.items()) or "nothing stands out"
 
-    def describe(self, world_line="", include_today=6):
+    def describe(self, world_line="", include_today=6, compact=False):
         s = self.s
         top = lambda d: ", ".join(k for k, _ in sorted(d.items(), key=lambda kv: -kv[1])[:6]) or "none yet"
         r = lambda d: {k: round(v, 2) for k, v in d.items()}
@@ -641,9 +741,10 @@ class Mind:
             f"Who you are: {s['self_story']}\n"
             f"{identity.describe_body(identity.form(s))}\n"
             f"{self.manner_line()}\n"
-            f"Quirks: {quirks or 'none'}. Traits: {', '.join(s['traits'][-6:]) or 'none yet'}.\n"
+            + (self.sheet_text(compact) + "\n" if self.s.get("sheet") else "")
+            + f"Quirks: {quirks or 'none'}. Traits: {', '.join(s['traits'][-6:]) or 'none yet'}.\n"
             f"Mood now: {self.mood_words()} {json.dumps(r(s['mood']))}\n"
-            f"Lately: {self.feelings_line()}.\n"
+            f"How your recent activities felt: {self.feelings_line()}.\n"
             f"Likes: {top(s['likes'])}. Dislikes: {top(s['dislikes'])}.\n"
             + (f"Passions: {', '.join(s['passions'])} (you love these: you read about them, make things "
                f"about them and want things to do with them).\n" if s.get("passions") else "")

@@ -399,9 +399,19 @@ class OfflineBrain:
             "build":   0.2 + mind.interest("building") + q("tinkerer", 0.8) + (0.5 if mind.s.get("project") else 0),
             "read":    0.2 + 0.6 * m["curiosity"] + mind.interest("reading") + q("bookworm", 0.8) + passion,
             "play":    0.1 + 0.8 * m["silliness"] + q("dancer", 0.6),
+            "fish":    (0.2 + 0.4 * (1 - m["curiosity"]) + mind.interest("fishing") + q("angler", 0.8))
+                       if self.world_has("rod") else 0.0,
+            "cook":    (0.2 + 0.4 * (1 - m["energy"]) + mind.interest("cooking") + q("chef", 0.8))
+                       if self.world_has("campfire", built=True) else 0.0,
         }
-        keys = list(score)
+        keys = [k for k in score if score[k] > 0]
         return random.choices(keys, weights=[score[k] ** 2 for k in keys])[0]
+
+    def world_has(self, effect, built=False):
+        w = getattr(self, "world", None)
+        if not w:
+            return False
+        return bool(w.builds(effect)) if built else w.has_tool(effect)
 
     def _night_interests(self):
         """Interest changes as the sleep model would give them: what it enjoyed, what it read."""
@@ -426,6 +436,29 @@ class OfflineBrain:
         log_call(role, "offline", payload, parsed=out, secs=self.delay)
         return out
 
+    VOICES = {"sarcastic": "deadpan, slow sighs, compliments that are secretly insults",
+              "curmudgeon": "grand complaints, long words, outraged at small things",
+              "irreverent": "giggly, made-up words, never finishes a sentence properly",
+              "pompous": "lectures everyone, gets facts wrong with total confidence",
+              "absurdist": "drifts into odd theories, talks to objects as equals"}
+    PHRASES = ["Riveting.", "Unbelievable. Truly.", "Science demands it!", "Don't tell the ducks.",
+               "As I have always said.", "Well, that's ominous.", "Splendiferous!", "Hmph. Typical.",
+               "The turnips are watching.", "I meant to do that."]
+
+    def _sheet_edit(self, many=False):
+        """Canned edits to the character sheet, as a real model might make them."""
+        out = {}
+        if random.random() < (0.9 if many else 0.35):
+            out["catchphrases"] = random.sample(self.PHRASES, 2)
+        if random.random() < (0.8 if many else 0.3):
+            out["preoccupation"] = f"{random.choice(self.THINGS)}, mostly"
+        if random.random() < (0.6 if many else 0.2):
+            out["running_jokes"] = [f"blaming {random.choice(self.THINGS)} for everything"]
+        if random.random() < (0.5 if many else 0.15):
+            out["lately"] = random.choice(["a bit braver", "suspicious of the weather", "fonder of the pond",
+                                           "more dramatic than usual"])
+        return out
+
     @staticmethod
     def _nudge(size):
         """A small random personality nudge, either way: always pushing one trait would
@@ -439,14 +472,18 @@ class OfflineBrain:
         if self.mind and self.mind.s.get("passions") and random.random() < 0.6:
             t = random.choice(self.mind.s["passions"])     # a real model leans on what it loves
         if "NAME YOURSELF" in system:
+            manner = next((m for m in self.VOICES if m in system), "irreverent")
             return {"name": random.choice(["Pib", "Wobble", "Nib", "Sprocket"]),
-                    "first_thought": "Oh! Grass! Is this all mine?", "colour": "teal"}
+                    "first_thought": "Oh! Grass! Is this all mine?", "colour": "teal",
+                    "voice": self.VOICES[manner], "catchphrases": random.sample(self.PHRASES, 1),
+                    "pet_peeves": [random.choice(["wet feet", "loud birds", "turnips with attitude"])]}
         if "NIGHTLY" in system:
             return {"diary": f"Today I mostly thought about {t}. It was a day.",
                     "core_memories": [f"The day I spent thinking about {t}"],
                     "drop_memories": [], "temperament_nudge": self._nudge(0.05),
                     "add_trait": f"slightly obsessed with {t}", "remove_trait": None,
                     "interests": self._night_interests(),
+                    "sheet": self._sheet_edit(),
                     "self_story": f"I am a small creature who lives on a farm and thinks about {t}.",
                     "tomorrow_wish": f"find more {t}",
                     "appearance": random.choice([
@@ -470,6 +507,7 @@ class OfflineBrain:
                     "add_trait": f"dreams about {t}",
                     "self_story": f"After a long dream I woke up caring a lot about {t}.",
                     "monday_greeting": f"I had the strangest dream about {t}!",
+                    "manner": random.choice([None, None, None, "sarcastic", "absurdist", "pompous"]),
                     "core_memories": [f"I dreamt about {t} all weekend"]}
         if "Aaron is talking" in system:
             return {"reply": f"Hm. That reminds me of {t}.", "mood_shift": {"happiness": 0.05},
@@ -479,6 +517,14 @@ class OfflineBrain:
             return {"takeaway": f"Books are mostly about {t}, if you squint.", "thought": "Huh!",
                     "say": "Aaron, did you know this?" if random.random() < 0.5 else "",
                     "question": f"Does {t} know about this?", "mood_shift": {"curiosity": 0.05}}
+        if "A MOMENT TO REFLECT" in system:
+            return {"thought": f"Well. That changes things about {t}.", "sheet": self._sheet_edit(many=True),
+                    "temperament": self._nudge(0.05),
+                    "opinion": {"thing": t, "feeling": random.choice(["like", "dislike"]), "strength": 0.3}}
+        if "A MESSAGE IN A BOTTLE" in system:
+            return {"from": random.choice(["a lost sailor", "a frog with ambitions", "the moon", "nobody, apparently"]),
+                    "note": f"If you are reading this, I have been thinking about {t} for a very long time. "
+                            f"Please do not tell the ducks.", "reaction": "Well. That's ominous."}
         if "MAKE SOMETHING" in system:
             return {"kind": "poem", "title": f"Ode to {t}", "topic": t,
                     "content": f"O {t},\nyou are there,\nand so am I.", "thought": "I made a thing!"}

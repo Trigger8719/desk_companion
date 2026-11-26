@@ -190,7 +190,7 @@ def main():
                 view.drag_pos = ev.pos
             elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and view.dragging:
                 thing, view.dragging = view.dragging, None
-                tx, ty = ev.pos[0] // config.TILE, ev.pos[1] // config.TILE
+                tx, ty = view.to_tile(ev.pos)
                 if (tx, ty) != (thing["x"], thing["y"]):
                     if life.world.move_thing(thing, tx, ty):
                         life.mind.event(f"Aaron moved my {thing.get('kind')}")

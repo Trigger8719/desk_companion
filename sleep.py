@@ -18,8 +18,8 @@ from datetime import datetime
 
 import config
 import identity
-from mind import (ACTIVITY_INTEREST, CORE_PULL, CORE_SETTLE, FILLER_TOPICS, HABIT_QUIRKS, MOOD_KEYS, QUIRKS,
-                  MAX_QUIRKS, WEEKLY_NUDGE_CAP, clamp, fresh_stats)
+from mind import (ACTIVITY_INTEREST, CORE_PULL, CORE_SETTLE, FILLER_TOPICS, HABIT_QUIRKS, MANNERS, MOOD_KEYS,
+                  QUIRKS, MAX_QUIRKS, WEEKLY_NUDGE_CAP, clamp, fresh_stats)
 
 MAX_PASSIONS = 2
 PASSION_AT = 0.4             # a subject interest this strong...
@@ -66,7 +66,9 @@ Respond with ONLY a JSON object:
   "tomorrow_wish": something small you want to do tomorrow
   "appearance": a short paragraph (at most 60 words), first person: how you think you should
                 look now, or how you feel your body has changed today. It's fine if it's only a
-                small thing, or nothing at all."""
+                small thing, or nothing at all.
+  "sheet": small edits to your character sheet, {{field: new value}} for only the fields today
+           changed (or {{}}); keep what's funny. Your sheet: {sheet}"""
 
 DREAM = """WEEKEND DREAM. It is the weekend and you, a small farm creature, are in a long deep sleep.
 You dream for days. Dreams remix your memories, likes, fears and obsessions into something
@@ -106,7 +108,9 @@ Respond with ONLY a JSON object:
                    short sentences (merge similar ones, keep what defines you, add the dream
                    if it mattered)
   "self_story": who you are now, 2-4 sentences in first person
-  "monday_greeting": what you say to Aaron when he arrives on Monday (1-2 sentences)"""
+  "monday_greeting": what you say to Aaron when he arrives on Monday (1-2 sentences)
+  "manner": if you've truly become a different sort of character, one of {manners};
+            otherwise null (you're {manner} now)"""
 
 REVIEW = """WEEKEND IDENTITY REVIEW. The dream is over, and there is time to think properly.
 Nobody chose your species or your shape: you're allowed to be something that doesn't exist,
@@ -161,7 +165,7 @@ def nightly_job(mind, day_iso):
     prompt = NIGHTLY.format(self=mind.describe(include_today=0), today=today[-5000:], chat=chat[-2000:],
                             core=core, keys=", ".join(k for k in MOOD_KEYS if k != "energy"),
                             stats=stats_txt, interests=interests, form=form["description"],
-                            notes=identity.week_notes(form))
+                            notes=identity.week_notes(form), sheet=mind.sheet_for_editing())
 
     def work(brain):
         return brain.think("deep", prompt, [{"role": "user", "content": "Sleep now, and sort out your day."}])
@@ -188,6 +192,9 @@ def nightly_job(mind, day_iso):
         changes += mind.settle_manner()
         changes += _habit_quirks(mind, day_iso, minutes)
         look = identity.add_note(form, d.get("appearance"), day_iso)
+        edited = mind.update_sheet(d.get("sheet"), day_iso)
+        if edited:
+            changes.append("character: " + ", ".join(edited))
         if changes:
             mind.journal("grew", "; ".join(changes))
         for bucket in ("likes", "dislikes"):       # unrepeated opinions fade overnight
@@ -223,7 +230,8 @@ def dream_job(mind, day_iso):
         evolve = brain.think("deep", EVOLVE.format(
             self=me, title=dream.get("title", "untitled"), feeling=dream.get("feeling", "strange"),
             dream=dream.get("dream", ""), menu=menu, quirks=", ".join(s["quirks"]) or "none",
-            maxq=MAX_QUIRKS, core=core, keys=keys, maxm=config.MAX_CORE_MEMORIES - 6),
+            maxq=MAX_QUIRKS, core=core, keys=keys, maxm=config.MAX_CORE_MEMORIES - 6,
+            manners=", ".join(MANNERS), manner=mind.manner()),
             [{"role": "user", "content": "Wake up changed."}])
         try:     # the review is a bonus: losing it shouldn't lose the dream
             review = brain.think("deep", REVIEW.format(
@@ -257,7 +265,7 @@ def dream_job(mind, day_iso):
         for k, c in s["core"].items():                    # its nature moves a little, too
             s["core"][k] = round(c + (s["temperament"][k] - c) * CORE_SETTLE, 4)
         s["week_nudge"] = {}
-        changes += mind.settle_manner(weekend=True)
+        changes += mind.settle_manner(weekend=True, proposed=ev.get("manner"))
         if isinstance(ev.get("new_obsession"), str) and ev["new_obsession"].strip():
             s["obsession"] = ev["new_obsession"].strip()[:60]
         mems = [m for m in (ev.get("core_memories") or []) if isinstance(m, str) and m.strip()]
@@ -303,8 +311,11 @@ def naming_job(mind):
     prompt = ("NAME YOURSELF. You are a small creature who has just hatched on a little farm that "
               "lives on Aaron's desk. You're a soft, wobbly blob with one eye and you don't know what kind of "
               "creature you are yet: that's for you to find out. Choose your own name: short, odd and yours. "
+              f"You're a {mind.manner()} sort of creature ({MANNERS[mind.manner()]}): be that, and be funny. "
               'Respond with ONLY JSON: {"name": "...", "colour": "a colour you feel like", '
-              '"first_thought": "one sentence"}')
+              '"first_thought": "one sentence, in your voice", '
+              '"voice": "how you talk, in a line", "catchphrases": ["one or two things you might say a lot"], '
+              '"pet_peeves": ["something small that already annoys you"]}')
 
     def work(brain):
         return brain.think("voice", prompt, [{"role": "user", "content": "Hatch."}])
@@ -312,6 +323,7 @@ def naming_job(mind):
     def apply(d):
         name = str(d.get("name") or "Blip").strip()[:16]
         mind.s["name"] = name
+        mind.update_sheet({k: d.get(k) for k in ("voice", "catchphrases", "pet_peeves")})
         mind.s["colour"] = str(d.get("colour") or "")[:20].lower() or None
         mind.s["core_memories"].append({"text": f"I hatched on the farm and named myself {name}", "day": None})
         mind.journal("born", f"named itself {name}")
@@ -341,6 +353,9 @@ def _apply_temperament(s, nudge, lim, cap=False):
             s["temperament"][k] = round(clamp(s["temperament"][k] + v), 4)
 
 
+apply_temperament = _apply_temperament      # used by life._reflect
+
+
 def _pull_to_core(s):
     for k, c in s["core"].items():
         s["temperament"][k] = round(s["temperament"][k] + (c - s["temperament"][k]) * CORE_PULL, 4)
@@ -349,13 +364,18 @@ def _pull_to_core(s):
 # What it does shapes who it becomes: the trait each pastime builds (or wears down).
 BECOMES = {"read": ("curiosity", 1), "forage": ("curiosity", 1), "create": ("silliness", 1),
            "dance": ("silliness", 1), "build": ("silliness", -1), "gather": ("silliness", -1),
-           "farm": ("curiosity", -1), "tinker": ("silliness", -1), "brew": ("silliness", 1)}
-BECOME_RATE = 0.05
+           "farm": ("curiosity", -1), "tinker": ("silliness", -1), "brew": ("silliness", 1),
+           "fish": ("curiosity", -1), "cook": ("grumpiness", -1), "mine": ("silliness", -1),
+           "smith": ("silliness", -1), "stargaze": ("curiosity", 1), "ride": ("silliness", 1),
+           "play": ("silliness", 1)}
+BECOME_RATE = 0.03           # the code's own drift; the AI does most of the steering now
 # What a typical creature's pastime time looks like (measured with --simulate): only doing
 # something MORE than this changes who it is, so what every creature does doesn't push them
 # all the same way. Re-measure when activities are added.
 TYPICAL_PASTIMES = {"read": 0.45, "forage": 0.22, "create": 0.18, "dance": 0.08, "gather": 0.02,
-                    "build": 0.02, "farm": 0.01, "tinker": 0.01, "brew": 0.01}
+                    "build": 0.02, "farm": 0.01, "tinker": 0.01, "brew": 0.01,
+                    "fish": 0.04, "cook": 0.02, "mine": 0.03, "smith": 0.02, "stargaze": 0.02, "ride": 0.01,
+                    "play": 0.02}                       # (newer ones: guesses until re-measured)
 ADJECTIVE = {"curiosity": "curious", "silliness": "silly", "happiness": "happy", "grumpiness": "grumpy"}
 
 
@@ -464,14 +484,14 @@ def _habit_quirks(mind, day_iso, stats):
     of its pastime time each took than for a typical creature (TYPICAL_PASTIMES), so reading,
     which every creature does plenty of, only counts when it reads more than most. One of its
     top two of those (3+ minutes, 1.2x typical or more) on 3 of the last 5 days earns the
-    matching quirk; a habit quirk whose activity it barely did (under a minute) on 4 of the
-    last 5 days fades. Tinkering doesn't count towards building: every young creature has
+    matching quirk; a habit quirk fades when its activity has been no more than typical
+    (under 0.9x) on 4 of the last 5 days. Tinkering doesn't count towards building: every young creature has
     things to work out."""
     s = mind.s
     s["history"] = (s["history"] + [{"day": day_iso, "stats": stats}])[-7:]
     recent = s["history"][-5:]
     changes = []
-    tops = []
+    tops, ratios = [], []
     family = {"gather": "build", "plan": "build", "decorate": "create"}
     typical = {}
     for k, v in TYPICAL_PASTIMES.items():
@@ -483,6 +503,7 @@ def _habit_quirks(mind, day_iso, stats):
                 grouped[family.get(k, k)] = grouped.get(family.get(k, k), 0) + v
         total = sum(grouped.values()) or 1
         ratio = {k: (v / total) / max(0.03, typical.get(k, 0.02)) for k, v in grouped.items()}
+        ratios.append(ratio)
         acts = sorted(((ratio[k], k) for k, v in grouped.items() if v >= 3 and ratio[k] >= 1.2), reverse=True)[:2]
         tops.append({k for _, k in acts})
     totals = {}
@@ -502,8 +523,7 @@ def _habit_quirks(mind, day_iso, stats):
     if len(recent) >= 5:
         for quirk in list(s["quirks"]):
             act = next((a for a, q in HABIT_QUIRKS.items() if q == quirk), None)
-            done = lambda h: sum(v for k, v in h["stats"].items() if family.get(k, k) == act)
-            if act and sum(1 for h in recent if done(h) < 1) >= 4:          # under a minute = skipped
+            if act and sum(1 for r in ratios if r.get(act, 0) < 0.9) >= 4:   # back to typical, or less
                 s["quirks"].remove(quirk)
                 changes.append(f"lost quirk {quirk}")
                 break

@@ -93,13 +93,27 @@ It changes a lot over time, and mostly from what it actually does:
   to speak and think that way. When its day-to-day temperament points at another manner 3
   nights running it goes through a "patch" of it; the manner itself only changes if its
   core moves far enough, at a weekend.
+- **Its character, in its own words.** Most of who it is lives in a character sheet the AI
+  writes and keeps: its voice, catchphrases, running jokes, pet peeves, what it's
+  preoccupied with, what it makes of you, and how it's changed lately. It's written when it
+  hatches (in the manner it was dealt), edited a little in each night's sleep, and after
+  notable moments (a discovery, a disaster at the mortar, a gift, an ignored request, a crow
+  raid, a golden carp) the deep model reflects on how that changes it, at most 3 times a
+  day and 90 minutes apart. Reflections also shift its temperament. The weekend dream can
+  say it's become a different sort of character altogether: that takes if its temperament
+  agrees, or if it says so two weekends running. The first Info page shows its manner,
+  voice and catchphrases. Reflections use the deep model, which otherwise sits mostly idle
+  (a few thousand tokens each, under 10k a day).
 - **Nature and nurture.** Its birth temperament is kept as its core. Temperament only
   creeps after its moods (about 3% of the gap a day), is pulled 5% back towards the core
   each night, and moves with what it does: reading and foraging more than its other
   pastimes make it more curious, making things and dancing sillier, building more serious,
-  farming less curious. The AI's nightly nudges are softened near the ends and capped at
-  0.15 a week. Each weekend the core moves 15% towards how it's been living. Without this,
+  farming less curious. The AI's nudges are softened near the ends and capped at
+  0.3 a week. Each weekend the core moves 15% towards how it's been living. Without this,
   every creature, living on the same farm, ended up the same personality within weeks.
+  The AI's nudges (nightly and in reflections) can move a trait up to 0.3 a week; the
+  code's own "you become what you do" drift is kept small, so the AI does most of the
+  steering and the core keeps it from turning bland.
 - **Ups and downs.** A good mood and sunshine make it sillier; small comic setbacks dent its
   mood: crows taking a crop, a build that fails, being out in the rain, the odd stumble
   over a rude turnip.
@@ -145,6 +159,31 @@ wobble, colour) and a list of simple shapes (circle, oval, triangle, line, eye, 
 with positions, sizes, angles, colours and movement. The field guide is at the top of
 `appearance.py`. Saved changes show up while it runs; if the file has a mistake, it keeps
 the last good drawing.
+
+## Beyond the farm
+
+The farm is one of four places, each a screen of its own; the view follows the creature
+from one to the next (the status bar says where it is). They open up over weeks, each by
+something it does (`areas.py`):
+
+- **The woods**, east of the farm, behind a bramble it pushes through one day when it's
+  curious or short of wood. Fallen logs (wood without an axe), rubble piles (stone, with a
+  pickaxe), mushroom rings (more mushrooms, and more odd ones), moss on every tree, berries
+  and nuts.
+- **The mine**, under a heap of rubble in the woods that takes a pickaxe and a few sessions
+  to clear. It's pitch dark: it needs a **miner's lamp** (a glass jar, moss and wood) to go
+  in. It digs coal, copper and stone from the seams; past a cave-in (it needs **pit props**)
+  are iron, gems and fossils. A broken minecart can be mended for rides. Somewhere in the
+  rock is a **rusty old key**...
+- **The tower**, beyond the woods, locked until it finds that key. Inside: a broken
+  **forge** (mend it, with bellows it asks you for, to smelt copper and iron and make pipe,
+  hooks and bells), a cracked **alembic** (mend it with glass jars and a copper pipe for
+  stranger brews: sneezing sparks, drifting like a leaf, freezing like a statue, sparkling
+  nonsense), a shelf of **arcane tomes** (books in `library/arcane/`, only read up there),
+  and broken **stairs** up to a **telescope** (rope from you, and it can stargaze).
+- **Weather play:** it jumps in puddles when it rains and builds snowmen when it snows.
+
+Screenshots of each place are in `docs/screenshots/`.
 
 ## Making things
 

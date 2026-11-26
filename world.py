@@ -8,7 +8,10 @@ from datetime import date, datetime, timedelta
 
 import config
 
-W, H = config.MAP_W, config.MAP_H
+import areas
+
+W, H = config.WORLD_W, config.WORLD_H          # the whole world (several areas; see areas.py)
+AW, AH = config.MAP_W, config.MAP_H            # one area: the farm is the first
 
 CROPS = {  # name: (workdays to ripen, colour of the ripe crop)
     "turnip":     (3, (235, 225, 240)),
@@ -26,6 +29,11 @@ FORAGE = {
     "any":    ["shiny pebble", "snail shell", "lost button", "feather", "stone", "stone", "twig"],
 }
 FOOD = set(CROPS) | {"wild berries", "hazelnut", "mushroom", "wild leek", "winter root"}
+RAW_FOOD = FOOD | {"fish"}             # what it can cook (fish has to be cooked first)
+# What comes out of the pond on a line (weights; see creature._plan_fish). The bottle has a
+# note in it, written by the AI (life._bottle_note), and becomes a glass jar.
+CATCHES = {"fish": 45, "minnow": 18, "nothing": 25, "old boot": 6, "pond weed": 6, "golden carp": 0.4,
+           "message in a bottle": 3}
 # Building materials it can find itself, and where (see creature._plan_gather). Tools make
 # them easier: an axe for wood, a pickaxe for stone, a spade for clay; pond water needs a flask.
 GATHERABLE = {"wood": "tree", "twig": "ground", "stone": "ground", "reed": "pond", "clay": "pond", "straw": "meadow",
@@ -36,7 +44,8 @@ UNUSUAL_CHANCE = 0.08        # + 0.02 per foraging level
 
 # --- carrying ---------------------------------------------------------------
 POCKET_SLOTS, POCKET_STACK = 6, 10     # different kinds of thing it can carry, and how many of each
-CHEST_SLOTS, CHEST_STACK = 12, 99      # the chest at home (storage builds add slots)
+CHEST_SLOTS, CHEST_STACK = 20, 99      # the chest at home (storage builds add slots)
+PERISHABLE = {"mushroom", "wild berries", "fish", "minnow", "hazelnut", "wild leek"}   # spoil overnight
 MAX_BUILDS = 16                        # things it has built standing in the world at once
 MAX_MAILBOX = 6
 WEATHER_ODDS = {   # season: [(weather, weight)]
@@ -47,7 +56,7 @@ WEATHER_ODDS = {   # season: [(weather, weight)]
 }
 
 # Fixed landmarks (tile coordinates)
-LAYOUT = 2                    # bump when the map layout changes; old saves are migrated
+LAYOUT = 3                    # bump when the map layout changes; old saves are migrated
 HOUSE = (1, 0, 8, 6)          # x, y, w, h  (outer walls included; drawn as a roofless cutaway)
 HOUSE_DOOR = (4, 5)           # the doorway in the front wall
 DOOR = (4, 6)                 # tile in front of the door
@@ -116,8 +125,8 @@ class World:
         ground = [["grass"] * W for _ in range(H)]
         blocked = set()
         # pond
-        for y in range(H):
-            for x in range(W):
+        for y in range(AH):
+            for x in range(AW):
                 if ((x + .5 - POND_C[0]) / POND_R[0]) ** 2 + ((y + .5 - POND_C[1]) / POND_R[1]) ** 2 < 1:
                     ground[y][x] = "water"
                     blocked.add((x, y))
@@ -143,14 +152,14 @@ class World:
         blocked.add(BENCH)
         # trees: the big oak + a forest edge + a few scattered
         trees = [OAK]
-        for x in range(W):
-            if rng.random() < 0.55: trees.append((x, H - 1))
+        for x in range(AW):
+            if rng.random() < 0.55: trees.append((x, AH - 1))
             if rng.random() < 0.3 and x > 9: trees.append((x, 0))
-        for y in range(H):
-            if rng.random() < 0.5: trees.append((W - 1, y))
+        for y in range(AH):
+            if rng.random() < 0.5: trees.append((AW - 1, y))
             if rng.random() < 0.4 and y > 5: trees.append((0, y))
         for _ in range(6):
-            trees.append((rng.randint(1, W - 2), rng.randint(6, H - 2)))
+            trees.append((rng.randint(1, AW - 2), rng.randint(6, AH - 2)))
         fx, fy, fw, fh = FARM
         def free(x, y):
             return (ground[y][x] in ("grass",) and (x, y) not in blocked
@@ -158,13 +167,13 @@ class World:
                     and (x, y) not in SPOTS.values() and (x, y) != DOOR)
         trees = [t for t in set(trees) if free(*t) or t == OAK]
         blocked |= set(trees)
-        flowers = [(x, y) for x, y in ((rng.randint(1, W - 2), rng.randint(5, H - 2)) for _ in range(30))
+        flowers = [(x, y) for x, y in ((rng.randint(1, AW - 2), rng.randint(5, AH - 2)) for _ in range(30))
                    if free(x, y) and (x, y) not in trees]
         # starting soil
         soil = [(fx + i, fy + j) for j in range(2) for i in range(3)]
         for x, y in soil:
             ground[y][x] = "soil"
-        return {
+        d = {
             "ground": ground, "trees": trees, "flowers": flowers, "blocked": sorted(blocked),
             "crops": {},            # "x,y" -> {"type", "growth", "watered"}
             "forage": [],           # {"x","y","item"}
@@ -179,6 +188,8 @@ class World:
             "day": None, "weather": "sunny", "season": season_of(date.today()),
             "layout": LAYOUT,
         }
+        areas.generate(d, rng)                      # the woods, the mine, the tower
+        return d
 
     # ---------- persistence ----------
     @classmethod
@@ -207,9 +218,12 @@ class World:
                     d["ground"][y][x] = "soil"
         d["crops"] = {k: v for k, v in old.get("crops", {}).items()
                       if d["ground"][int(k.split(",")[1])][int(k.split(",")[0])] == "soil"}
-        for key in ("inventory", "mailbox", "day", "weather", "season"):
+        for key in ("inventory", "mailbox", "day", "weather", "season", "chest", "tools", "trees_used", "crow_day"):
             if key in old:
                 d[key] = old[key]
+        d["builds"] = [b for b in old.get("builds", []) if b["x"] < AW and b["y"] < AH]
+        for b in d["builds"]:
+            d["trees"] = [t for t in d["trees"] if tuple(t) != (b["x"], b["y"])]
         new._walk = None
         d["decor"] = [x for x in old.get("decor", [])
                       if d["ground"][x["y"]][x["x"]] == "grass" and new.walkable(x["x"], x["y"])]
@@ -222,7 +236,7 @@ class World:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
         tmp = config.WORLD_FILE.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.d, f)
+            f.write(json.dumps(self.d, separators=(",", ":")))     # one write: much faster than streaming
         os.replace(tmp, config.WORLD_FILE)
 
     # ---------- queries ----------
@@ -245,7 +259,40 @@ class World:
         return self._walk
 
     def walkable(self, x, y):
-        return 0 <= x < W and 0 <= y < H and (x, y) not in self.blocked()
+        if not (0 <= x < W and 0 <= y < H) or (x, y) in self.blocked():
+            return False
+        if y >= AH and areas.area_at(x, y) == "mine" and not self.has_tool("lamp"):
+            return False                              # too dark to go in without a lamp
+        return True
+
+    # ---------- areas (see areas.py) ----------
+    def area_of(self, x, y):
+        return areas.area_at(int(round(x)), int(round(y)))
+
+    def is_open(self, name):
+        return name in self.d.get("opened", [])
+
+    def fixture(self, name):
+        return self.d.get("fixtures", {}).get(name)
+
+    def open_gate(self, name, area=None):
+        """A gate fixture opens (bramble cut, rubble cleared, door unlocked, cave-in propped)."""
+        f = self.fixture(name)
+        if not f or f["state"] == "open":
+            return False
+        f["state"] = "open"
+        self.d["blocked"] = [b for b in self.d["blocked"] if tuple(b) != (f["x"], f["y"])]
+        if area and area not in self.d["opened"]:
+            self.d["opened"].append(area)
+        self._walk = None
+        return True
+
+    def mend(self, name):
+        f = self.fixture(name)
+        if f and f["state"] == "broken":
+            f["state"] = "mended"
+            return True
+        return False
 
     def path(self, start, goal):
         """BFS on the tile grid. Returns list of tiles (excluding start) or None."""
@@ -364,7 +411,7 @@ class World:
         return (f"World: {t:%A %H:%M}, {self.season}, {self.weather}. "
                 f"Farm: {len(crops)} crops ({ripe} ripe, {dry} need water), "
                 f"{len(self.soil_tiles()) - len(self.d['crops'])} empty plots. "
-                f"Things to forage nearby: {len(self.d['forage'])}.\n"
+                f"Things to forage nearby: {len(self.d['forage'])}. {areas.describe_places(self)}\n"
                 f"Pockets ({len(self.inventory)}/{self.pocket_slots()} slots): {inv}. "
                 f"Chest at home ({len(self.chest)}/{self.chest_slots()} slots): {chest}. "
                 f"Things you've built: {builds or 'nothing yet'}.")
@@ -516,17 +563,38 @@ class World:
         return ok
 
     def spawn_forage(self, n=1):
-        pool = FORAGE.get(self.season, []) + FORAGE["any"]
         taken = {(f["x"], f["y"]) for f in self.d["forage"]}
         for _ in range(n):
+            woods = self.is_open("woods") and random.random() < 0.45
+            if woods:                                 # the woods: mushrooms, berries, nuts
+                pool, (ox, oy), ok = areas.WOODS_FORAGE, areas.area_origin("woods"), ("forest", "path")
+            else:
+                pool, (ox, oy), ok = FORAGE.get(self.season, []) + FORAGE["any"], (0, 0), ("grass", "sand")
             for _ in range(30):
-                x, y = random.randint(1, W - 2), random.randint(1, H - 2)
-                if (self.walkable(x, y) and self.ground(x, y) in ("grass", "sand") and (x, y) not in taken
-                        and not self.crop_at(x, y)):
+                x, y = ox + random.randint(1, AW - 2), oy + random.randint(1, AH - 2)
+                if (self.walkable(x, y) and self.ground(x, y) in ok and (x, y) not in taken
+                        and not self.crop_at(x, y) and (not woods or self.reachable(x, y))):
                     self.d["forage"].append({"x": x, "y": y, "item": random.choice(pool)})
                     taken.add((x, y))
                     break
-        self.d["forage"] = self.d["forage"][-10:]
+        self.d["forage"] = self.d["forage"][-14:]
+
+    def reachable(self, x, y):
+        """Can it get there from the front door? (Cached until something is built or opened.)"""
+        if getattr(self, "_reach_key", None) != self._walk_key():
+            seen, q = {DOOR}, deque([DOOR])
+            while q:
+                cx, cy = q.popleft()
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    n = (cx + dx, cy + dy)
+                    if n not in seen and self.walkable(*n):
+                        seen.add(n)
+                        q.append(n)
+            self._reach, self._reach_key = seen, self._walk_key()
+        return (x, y) in self._reach
+
+    def _walk_key(self):
+        return (len(self.blocked()), tuple(self.d.get("opened", [])), self.has_tool("lamp"))
 
     def new_day(self, d):
         """Called at the first wake of each workday. Crops grow overnight if watered."""
@@ -549,6 +617,12 @@ class World:
                 x, y = map(int, k.split(","))
                 if abs(x - sp["x"]) <= 1 and abs(y - sp["y"]) <= 1:
                     c["watered"] = True
+        if self.builds("net"):                     # the reed net catches things overnight
+            catch = random.choice(["fish", "minnow", "minnow", "a very surprised frog"])
+            if catch.startswith("a very"):
+                news.append("found a very surprised frog in the net and let it go")
+            elif self.add_item(catch, 1, "chest"):
+                news.append(f"the net caught a {catch} overnight")
         if self.builds("compost"):
             junk = [k for k in list(self.chest) + list(self.inventory)
                     if k in ("red leaf", "feather", "dandelion", "snail shell", "twig") or k in CROPS]
@@ -566,6 +640,22 @@ class World:
         ripe = sum(1 for c in self.d["crops"].values() if self.ripe(c))
         if ripe:
             news.append(f"{ripe} crops are ripe this morning")
+        if d.weekday() == 0:                       # a new week: fallen branches, seams come back
+            for k in self.d.get("logs", {}):
+                self.d["logs"][k] = 3
+            for s in self.d.get("seams", {}).values():
+                if s["hp"] <= 0:
+                    s.update(hp=random.randint(2, 4),
+                             ore=random.choice(areas.ORES["deep" if s.get("deep") else "shallow"]))
+        for store in (self.chest, self.inventory):  # perishables go off: a hoard doesn't keep
+            for k in [k for k in store if k in PERISHABLE and store[k] > 3]:
+                store[k] -= max(1, store[k] // 5)
+        if self.weather != "snow":                 # snowmen don't last
+            melted = [x for x in self.d["decor"] if x.get("kind") == "snowman"]
+            if melted:
+                self.d["decor"] = [x for x in self.d["decor"] if x.get("kind") != "snowman"]
+                self._walk = None
+                news.append("my snowman melted overnight")
         self.d["forage"] = [f for f in self.d["forage"] if random.random() < 0.5]
         self.spawn_forage(random.randint(3, 5))
         self.d["day"] = d.isoformat()

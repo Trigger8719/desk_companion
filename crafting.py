@@ -32,14 +32,17 @@ import json
 import time
 
 import config
-from world import CROPS, FOOD, GATHERABLE, UNUSUAL
+from world import CROPS, FOOD, GATHERABLE, RAW_FOOD, UNUSUAL
 
 RECIPE_FILE = config.BASE_DIR / "recipes.json"
 EFFECTS = {"storage", "pockets", "watering_can", "sprinkler", "scarecrow", "compost", "bird_feeder",
-           "lantern", "seat", "beauty", "axe", "pickaxe", "spade", "flask", "mortar", "potion"}
-PLACES = {"house", "garden", "farm", "pond", "tool", "brew"}
+           "lantern", "seat", "beauty", "axe", "pickaxe", "spade", "flask", "mortar", "potion",
+           "rod", "net", "campfire", "stew_pot", "dish", "lamp", "fixture", "smelt", "rod2"}
+PLACES = {"house", "garden", "farm", "pond", "tool", "brew", "dish", "fixture", "smelt"}
 TREES = {"building": "building", "gathering": "foraging", "alchemy": "alchemy", "farming": "farming",
-         "art": "art"}                        # tree -> the skill whose level opens it
+         "art": "art", "fishing": "fishing", "cooking": "cooking", "mining": "mining",
+         "smithing": "smithing"}              # tree -> the skill whose level opens it
+MADE = ("brew", "dish", "smelt")              # places for things made and kept, not built
 JUNK = {"red leaf", "feather", "dandelion", "snail shell", "lost button", "icicle", "holly sprig"}
 
 _cache = {"mtime": None, "recipes": [], "errors": []}
@@ -95,21 +98,32 @@ def get(name):
 
 
 def known(mind, brews=False):
-    """Recipes it has discovered (things to build; or with brews=True, its potions)."""
+    """Recipes it has discovered: things to build, or with brews=True its potions, or with
+    brews="dish" its dishes."""
     have = set(mind.s.get("recipes_known", []))
-    return [r for r in recipes() if r["name"] in have and (r["place"] == "brew") == brews]
+    want = {False: None, True: "brew", "dish": "dish", "smelt": "smelt"}[brews]
+    return [r for r in recipes() if r["name"] in have
+            and (r["place"] == want if want else r["place"] not in MADE)]
 
 
 def tree_level(mind, tree):
     return mind.level(TREES.get(tree, "building"))
 
 
-def discoverable(mind):
+def discoverable(mind, world=None):
     """Recipes it could work out next: not known yet, its skill in that tree is high enough,
-    and the recipes they build on are known."""
+    the recipes they build on are known, and (given the world) it has been where they're for
+    ("where": an area that has to be open)."""
     have = set(mind.s.get("recipes_known", []))
     return [r for r in recipes() if r["name"] not in have and tree_level(mind, r["tree"]) >= r["level"]
-            and all(a in have for a in r["after"])]
+            and all(a in have for a in r["after"])
+            and (world is None or not r.get("where") or r["where"] == "farm" or world.is_open(r["where"]))]
+
+
+def fixture_done(recipe, world):
+    """A repair or a gate that's already done (pit props up, forge mended...)."""
+    f = world.fixture(recipe.get("fixture")) if recipe.get("fixture") else None
+    return bool(f and f["state"] in ("open", "mended"))
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +154,15 @@ def needs(world, mind):
     out["clay"] = 0.3 + 0.15 * min(4, hard_to_get("clay")) if not world.has_tool("spade") else 0
     odd = sum(v for k, v in list(world.inventory.items()) + list(world.chest.items()) if k in UNUSUAL)
     out["curiosity"] = min(1.0, 0.25 + 0.3 * m["curiosity"] + 0.25 * odd)
+    raw = sum(v for k, v in list(world.inventory.items()) + list(world.chest.items()) if k in RAW_FOOD)
+    out["cooking"] = min(1.0, 0.25 + 0.08 * raw + 0.4 * mind.interest("food") + 0.3 * mind.interest("cooking"))
+    f = world.d.get("fixtures", {})
+    out["dark mine"] = 0.9 if f.get("mine rubble", {}).get("state") == "open" and not world.has_tool("lamp") else 0.0
+    out["deeper"] = min(1.0, 0.3 + 0.1 * mind.level("mining")) if world.is_open("mine") else 0.0
+    out["smithing"] = (0.5 + 0.3 * mind.interest("smithing")) if world.is_open("tower") else 0.0
+    out["fun"] = 0.4 + 0.5 * m["silliness"]
+    out["fishing"] = min(1.0, 0.3 + today.get("pond", 0) / 6 + 0.4 * mind.interest("fishing")
+                         + 0.2 * max(0.0, mind.likes("pond")))
     out["beauty"] = min(1.0, 0.15 + 0.25 * mind.level("art") + 0.4 * mind.interest("art")) * \
         (0.5 + m["happiness"] * 0.5)
     return out
@@ -170,7 +193,9 @@ def candidates(world, mind):
     n = needs(world, mind)
     out = []
     for r in known(mind):
-        if world.count_made(r["name"]) >= r["max"]:
+        if world.count_made(r["name"]) >= r["max"] or fixture_done(r, world):
+            continue
+        if r.get("where") and r["where"] != "farm" and not world.is_open(r["where"]):
             continue
         if r["effect"] == "pockets" and world.has_tool("pockets"):
             continue
@@ -204,7 +229,7 @@ def describe(world, mind):
     brews = [f"{r['name']} ({' + '.join(r['materials'])})" for r in known(mind, brews=True)]
     if brews:
         lines.append("Brews you know: " + "; ".join(brews) + ".")
-    left = len(discoverable(mind))
+    left = len(discoverable(mind, world))
     if left:
         lines.append(f"There are things you could still work out ({left}), by tinkering, reading or experimenting.")
     return "\n".join(lines)

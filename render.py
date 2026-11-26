@@ -11,7 +11,9 @@ import pygame
 
 import config
 from world import (BED, BENCH, CHEST, CROPS, DESK, HOUSE, HOUSE_DOOR, INSIDE, MAILBOX, OAK, PLANT, POND_C,
-                   POND_R, RUG, SHELVES, H as MAP_H, W as MAP_W, in_house)
+                   POND_R, RUG, SHELVES, in_house)
+
+MAP_W, MAP_H = config.MAP_W, config.MAP_H     # one screen: one area of the world
 
 T = config.TILE
 SW, SH = config.SCREEN_W, config.SCREEN_H
@@ -29,6 +31,7 @@ COLOURS = {"teal": (60, 190, 180), "blue": (90, 150, 235), "red": (230, 90, 80),
            "purple": (165, 110, 220), "pink": (240, 140, 190), "orange": (245, 160, 60),
            "yellow": (250, 210, 70), "white": (240, 240, 240), "grey": (170, 170, 180), "gray": (170, 170, 180),
            "black": (70, 70, 80), "brown": (170, 120, 80), "gold": (235, 190, 60)}
+PLACE_GROUND = {"void", "forest", "heath", "rock", "minefloor", "rails", "twall", "stonefloor"}
 FORAGE_COL = {"daffodil": (250, 220, 60), "wild leek": (120, 200, 90), "dandelion": (250, 230, 80),
               "wild berries": (150, 40, 120), "sweet pea": (230, 140, 200), "feather": (245, 245, 250),
               "mushroom": (200, 70, 60), "hazelnut": (160, 110, 60), "red leaf": (210, 60, 40),
@@ -83,6 +86,8 @@ class Renderer:
             self.mono = self.small
         self.bg = None
         self.bg_sig = None
+        self.view = None         # the whole world, drawn in world coordinates; the screen shows one area of it
+        self.cam = (0, 0)        # top-left of the area on screen, in world pixels
         self.rain = [(random.uniform(0, SW), random.uniform(0, SH)) for _ in range(90)]
         self.buttons = {}        # name -> rect, for touch
         self.typing = None       # current chat text, or None
@@ -94,14 +99,19 @@ class Renderer:
     # ================================================================ background
     def _signature(self, world, n_books=0):
         things = tuple((d["x"], d["y"], d.get("kind")) for d in world.d["decor"] + world.d["builds"])
-        return (world.season, tuple(tuple(r) for r in world.d["ground"]), things, n_books)
+        fix = tuple(sorted((k, f["state"]) for k, f in world.d.get("fixtures", {}).items()))
+        bits = (tuple(sorted(world.d.get("rubble", {}))), tuple(sorted(k for k, s in world.d.get("seams", {}).items()
+                                                                       if s["hp"] > 0)))
+        return (world.season, tuple(tuple(r) for r in world.d["ground"]), things, n_books, fix, bits)
 
     def _build_bg(self, world, n_books=0):
-        bg = pygame.Surface((MAP_W * T, MAP_H * T))
+        ww, wh = len(world.d["ground"][0]), len(world.d["ground"])
+        bg = pygame.Surface((ww * T, wh * T))
         season = world.season
-        for y in range(MAP_H):
-            for x in range(MAP_W):
+        for y in range(wh):
+            for x in range(ww):
                 self._ground(bg, world, x, y, season)
+        self._places(bg, world, season)
         self._pond(bg, season)
         for f in world.d["flowers"]:
             self._flower(bg, f[0], f[1], season)
@@ -117,6 +127,175 @@ class Renderer:
             if b is not self.dragging:
                 self._build(bg, b)
         self.bg = bg
+
+    # ---------------------------------------------------------------- the other places (areas.py)
+    def _place_ground(self, s, g, r, rnd, season):
+        if g == "void":
+            pygame.draw.rect(s, (12, 10, 16), r)
+        elif g == "forest":
+            base = shade(LEAVES[season][0], 0.62) if season != "winter" else (205, 214, 224)
+            pygame.draw.rect(s, base, r)
+            for _ in range(5):                       # leaf litter, needles, twigs
+                px, py = r.x + rnd.randint(2, T - 3), r.y + rnd.randint(2, T - 3)
+                c = rnd.choice(((150, 110, 60), (120, 90, 50), shade(base, 1.25), shade(base, 0.8)))
+                pygame.draw.circle(s, c, (px, py), rnd.choice((1, 1, 2)))
+        elif g == "heath":
+            base = shade(GRASS[season], 1.06)
+            pygame.draw.rect(s, base, r)
+            if rnd.random() < 0.35:
+                pygame.draw.ellipse(s, (150, 150, 140), (r.x + rnd.randint(2, 18), r.y + rnd.randint(4, 20), 9, 6))
+            for _ in range(3):
+                px, py = r.x + rnd.randint(3, T - 5), r.y + rnd.randint(5, T - 3)
+                pygame.draw.line(s, shade(base, 0.78), (px, py), (px + 1, py - 4))
+        elif g == "rock":
+            base = (64, 56, 52)
+            pygame.draw.rect(s, base, r)
+            for _ in range(2):
+                x0, y0 = r.x + rnd.randint(2, T - 8), r.y + rnd.randint(2, T - 8)
+                pygame.draw.line(s, (44, 38, 36), (x0, y0), (x0 + rnd.randint(3, 8), y0 + rnd.randint(2, 7)), 1)
+            pygame.draw.circle(s, (80, 72, 66), (r.x + rnd.randint(4, T - 4), r.y + rnd.randint(4, T - 4)), 2)
+        elif g in ("minefloor", "rails"):
+            base = (110, 92, 74)
+            pygame.draw.rect(s, base, r)
+            for _ in range(4):
+                pygame.draw.circle(s, shade(base, rnd.choice((0.85, 1.15))),
+                                   (r.x + rnd.randint(2, T - 3), r.y + rnd.randint(2, T - 3)), 1)
+            if g == "rails":
+                for xx in range(r.x + 3, r.right, 8):          # sleepers
+                    pygame.draw.rect(s, (90, 64, 42), (xx, r.y + 9, 4, 15))
+                for yy in (r.y + 11, r.y + 21):                 # rails
+                    pygame.draw.line(s, (150, 150, 160), (r.x, yy), (r.right, yy), 2)
+        elif g == "twall":
+            pygame.draw.rect(s, (118, 112, 124), r)
+            for row in range(4):
+                yy = r.y + row * 8
+                off = 0 if row % 2 else 8
+                pygame.draw.line(s, (88, 82, 96), (r.x, yy), (r.right, yy))
+                for xx in range(r.x + off, r.right, 16):
+                    pygame.draw.line(s, (88, 82, 96), (xx, yy), (xx, yy + 8))
+        elif g == "stonefloor":
+            pygame.draw.rect(s, (150, 144, 150), r)
+            pygame.draw.rect(s, (126, 120, 128), r, 1)
+            if rnd.random() < 0.3:
+                pygame.draw.line(s, (126, 120, 128), (r.x + 4, r.y + rnd.randint(6, 26)), (r.x + rnd.randint(10, 28), r.y + 16))
+
+    ORE_COL = {"coal": (30, 30, 34), "copper ore": (214, 120, 60), "iron ore": (170, 90, 80), "gem": (120, 230, 240),
+               "fossil": (236, 228, 200), "stone": (150, 146, 140)}
+
+    def _places(self, s, world, season):
+        """Logs, rubble, ore seams and the gates and workstations of the other areas."""
+        d = world.d
+        import areas
+        rx, ry = areas.RING                              # a fairy ring of little mushrooms in the clearing
+        for i in range(10):
+            a = i / 10 * math.tau
+            mx, my = int((rx + 0.5) * T + math.cos(a) * 46), int((ry + 0.5) * T + math.sin(a) * 34)
+            pygame.draw.rect(s, (235, 225, 210), (mx - 1, my, 3, 5))
+            pygame.draw.ellipse(s, (200, 70, 60) if i % 3 else (230, 200, 120), (mx - 4, my - 4, 9, 6))
+            pygame.draw.circle(s, (255, 245, 235), (mx - 1, my - 2), 1)
+        for k in d.get("logs", {}):
+            x, y = (int(v) * T for v in k.split(","))
+            pygame.draw.ellipse(s, OUTLINE, (x + 1, y + 11, 30, 14))
+            pygame.draw.ellipse(s, (128, 90, 58), (x + 2, y + 12, 28, 12))
+            pygame.draw.ellipse(s, (196, 158, 110), (x + 22, y + 12, 9, 12))
+            pygame.draw.ellipse(s, (150, 110, 70), (x + 24, y + 15, 5, 6), 1)
+        for k in d.get("rubble", {}):
+            self._rubble(s, *(int(v) * T for v in k.split(",")))
+        for k, seam in d.get("seams", {}).items():
+            if seam["hp"] <= 0:
+                continue
+            x, y = (int(v) * T for v in k.split(","))
+            rnd = random.Random(x * 3 + y)
+            col = self.ORE_COL.get(seam["ore"], (200, 200, 200))
+            for _ in range(4):
+                cx, cy = x + rnd.randint(6, T - 6), y + rnd.randint(6, T - 6)
+                pygame.draw.polygon(s, col, [(cx, cy - 3), (cx + 3, cy), (cx, cy + 3), (cx - 3, cy)])
+                if seam["ore"] == "gem":
+                    pygame.draw.circle(s, (255, 255, 255), (cx, cy - 1), 1)
+        for name, f in d.get("fixtures", {}).items():
+            x, y, st = f["x"] * T, f["y"] * T, f["state"]
+            cx = x + T // 2
+            if name == "bramble" and st == "closed":
+                for i in range(7):
+                    rnd = random.Random(i)
+                    pygame.draw.circle(s, (46, 80, 40), (x + 4 + rnd.randint(0, 24), y + 6 + rnd.randint(0, 20)), 7)
+                for i in range(6):
+                    rnd = random.Random(i + 9)
+                    px, py = x + rnd.randint(3, 29), y + rnd.randint(3, 29)
+                    pygame.draw.line(s, (120, 80, 60), (px, py), (px + 3, py - 3), 1)
+                    pygame.draw.circle(s, (110, 40, 90), (px, py), 2)
+            elif name == "mine rubble":
+                pygame.draw.rect(s, (24, 20, 22), (x + 4, y + 4, T - 8, T - 4), border_radius=6)   # the shaft
+                pygame.draw.rect(s, WOOD_D, (x + 2, y + 2, 4, T - 2))
+                pygame.draw.rect(s, WOOD_D, (x + T - 6, y + 2, 4, T - 2))
+                pygame.draw.rect(s, WOOD_D, (x, y, T, 5))
+                if st == "closed":
+                    self._rubble(s, x, y + 4, big=True)
+            elif name == "cave-in":
+                if st == "closed":
+                    self._rubble(s, x, y, big=True, dark=True)
+                else:
+                    pygame.draw.rect(s, WOOD_D, (x + 2, y, 4, T))
+                    pygame.draw.rect(s, WOOD_D, (x + T - 6, y, 4, T))
+                    pygame.draw.rect(s, WOOD_D, (x, y, T, 4))
+            elif name == "tower door":
+                if st == "closed":
+                    pygame.draw.rect(s, OUTLINE, (x + 3, y, T - 6, T), border_radius=4)
+                    pygame.draw.rect(s, (110, 76, 48), (x + 5, y + 2, T - 10, T - 2), border_radius=3)
+                    for xx in (x + 11, x + 17):
+                        pygame.draw.line(s, (80, 54, 34), (xx, y + 3), (xx, y + T - 1))
+                    pygame.draw.rect(s, (90, 90, 100), (x + 5, y + 9, T - 10, 3))
+                    pygame.draw.rect(s, (200, 170, 60), (cx - 3, y + 15, 6, 6), border_radius=1)   # padlock
+                else:
+                    pygame.draw.rect(s, (40, 34, 40), (x + 5, y, T - 10, T))
+            elif name == "forge":
+                pygame.draw.rect(s, OUTLINE, (x + 1, y + 4, T - 2, T - 4), border_radius=3)
+                pygame.draw.rect(s, (150, 80, 60), (x + 2, y + 5, T - 4, T - 6), border_radius=3)
+                for yy in range(y + 9, y + T, 6):
+                    pygame.draw.line(s, (110, 56, 44), (x + 2, yy), (x + T - 3, yy))
+                pygame.draw.rect(s, (40, 30, 30) if st == "broken" else (250, 150, 50), (x + 9, y + 16, 14, 9), border_radius=3)
+                if st == "broken":
+                    pygame.draw.line(s, (60, 40, 40), (x + 6, y + 6), (x + 14, y + 14), 2)
+            elif name == "alembic":
+                pygame.draw.rect(s, WOOD_D, (x + 4, y + 24, T - 8, 4))
+                pygame.draw.circle(s, OUTLINE, (cx - 4, y + 18), 8)
+                pygame.draw.circle(s, (190, 230, 200) if st == "broken" else (120, 220, 140), (cx - 4, y + 18), 7)
+                pygame.draw.line(s, OUTLINE, (cx, y + 12), (cx + 10, y + 5), 3)
+                if st == "broken":
+                    pygame.draw.line(s, OUTLINE, (cx - 8, y + 14), (cx - 2, y + 22), 1)
+                    pygame.draw.line(s, OUTLINE, (cx - 2, y + 14), (cx - 6, y + 20), 1)
+            elif name == "stairs":
+                for i in range(4):
+                    if st == "broken" and i == 2:
+                        continue
+                    pygame.draw.rect(s, (110, 84, 60), (x + 2 + i * 7, y + 22 - i * 6, 8, 6 + i * 6))
+                    pygame.draw.rect(s, OUTLINE, (x + 2 + i * 7, y + 22 - i * 6, 8, 6 + i * 6), 1)
+            elif name == "telescope":
+                pygame.draw.line(s, WOOD_D, (cx, y + 18), (cx - 7, y + 30), 2)
+                pygame.draw.line(s, WOOD_D, (cx, y + 18), (cx + 7, y + 30), 2)
+                pygame.draw.line(s, OUTLINE, (cx - 10, y + 22), (cx + 10, y + 6), 7)
+                pygame.draw.line(s, (200, 170, 80), (cx - 10, y + 22), (cx + 10, y + 6), 5)
+            elif name.startswith("tomes"):
+                pygame.draw.rect(s, (90, 62, 40), (x + 1, y + 2, T - 2, T - 4))
+                for i in range(2):
+                    for j, c in enumerate(((120, 60, 140), (60, 110, 90), (140, 50, 50), (60, 70, 140), (170, 140, 60))):
+                        pygame.draw.rect(s, c, (x + 3 + j * 5, y + 4 + i * 13, 4, 11))
+            elif name == "minecart":
+                wheel = [(x + 8, y + 26), (x + 24, y + 26)] if st != "broken" else [(x + 8, y + 26)]
+                tilt = 0 if st != "broken" else 4
+                pygame.draw.polygon(s, OUTLINE, [(x + 2, y + 8 + tilt), (x + 30, y + 8), (x + 27, y + 24), (x + 5, y + 24 + tilt // 2)])
+                pygame.draw.polygon(s, (120, 110, 104), [(x + 4, y + 10 + tilt), (x + 28, y + 10), (x + 25, y + 22), (x + 7, y + 22 + tilt // 2)])
+                for wx, wy in wheel:
+                    pygame.draw.circle(s, OUTLINE, (wx, wy), 4)
+
+    def _rubble(self, s, x, y, big=False, dark=False):
+        rnd = random.Random(x + y * 7)
+        for _ in range(9 if big else 6):
+            c = rnd.choice(((120, 116, 110), (150, 146, 140), (100, 96, 92))) if not dark else (80, 72, 66)
+            r = rnd.randint(4, 7 if big else 6)
+            cx, cy = x + rnd.randint(6, T - 6), y + rnd.randint(10, T - 4)
+            pygame.draw.circle(s, OUTLINE, (cx, cy), r + 1)
+            pygame.draw.circle(s, c, (cx, cy), r)
 
     # ---------------------------------------------------------------- builds
     def _build(self, s, b, x=None, y=None):
@@ -164,6 +343,21 @@ class Renderer:
             pygame.draw.line(s, (60, 60, 70), (cx, y + 4), (cx + 7, y + 4), 2)
             pygame.draw.rect(s, OUTLINE, (cx + 3, y + 5, 9, 12), border_radius=2)
             pygame.draw.rect(s, (250, 215, 120), (cx + 4, y + 7, 7, 9), border_radius=2)
+        elif e == "campfire":
+            for i, (dx, dy) in enumerate(((-9, 4), (-4, 7), (3, 7), (8, 4), (0, 1))):
+                pygame.draw.circle(s, (120, 120, 125), (cx + dx, y + 20 + dy), 4)
+            pygame.draw.line(s, WOOD_D, (cx - 7, y + 24), (cx + 7, y + 20), 3)
+            pygame.draw.line(s, WOOD_D, (cx - 7, y + 20), (cx + 7, y + 24), 3)
+            flick = int(math.sin(time.time() * 9) * 2)
+            pygame.draw.polygon(s, (240, 120, 40), [(cx - 6, y + 21), (cx, y + 7 + flick), (cx + 6, y + 21)])
+            pygame.draw.polygon(s, (250, 210, 80), [(cx - 3, y + 21), (cx, y + 12 - flick), (cx + 3, y + 21)])
+        elif e == "net":
+            pygame.draw.line(s, WOOD_D, (cx - 10, y + 28), (cx - 10, y + 8), 2)
+            pygame.draw.line(s, WOOD_D, (cx + 10, y + 28), (cx + 10, y + 8), 2)
+            for yy in range(10, 27, 4):
+                pygame.draw.line(s, (200, 190, 150), (cx - 10, y + yy), (cx + 10, y + yy), 1)
+            for xx in range(-6, 9, 4):
+                pygame.draw.line(s, (200, 190, 150), (cx + xx, y + 9), (cx + xx, y + 27), 1)
         elif e == "sprinkler":
             pygame.draw.circle(s, OUTLINE, (cx, y + 20), 6)
             pygame.draw.circle(s, (170, 175, 185), (cx, y + 20), 5)
@@ -256,6 +450,8 @@ class Renderer:
         grass = GRASS[season]
         if g in ("floor", "wall"):
             return                                   # the house draws itself
+        if g in PLACE_GROUND:                        # the woods, the mine, the tower (see _place_ground)
+            return self._place_ground(s, g, r, rnd, season)
         pygame.draw.rect(s, grass, r)                # everything sits on grass
         if g in ("water", "sand"):
             return                                   # the pond is drawn as smooth ellipses afterwards
@@ -274,7 +470,8 @@ class Renderer:
             def is_path(nx, ny):
                 if (nx, ny) == HOUSE_DOOR:
                     return True
-                return 0 <= nx < MAP_W and 0 <= ny < MAP_H and world.ground(nx, ny) == "path"
+                return 0 <= ny < len(world.d["ground"]) and 0 <= nx < len(world.d["ground"][0]) \
+                    and world.ground(nx, ny) == "path"
             col, edge = (206, 172, 120), (180, 146, 98)
             core = r.inflate(-6, -6)
             pygame.draw.rect(s, edge, core.inflate(2, 2), border_radius=7)
@@ -562,6 +759,14 @@ class Renderer:
             pygame.draw.line(s, (120, 85, 55), (x + 24, y + 30), (x + 16, y + 4), 2)
             pygame.draw.rect(s, (245, 245, 235), (x + 7, y + 7, 18, 14))
             pygame.draw.circle(s, colour_for(d["title"]), (x + 16, y + 14), 4)
+        elif k == "snowman":
+            pygame.draw.circle(s, OUTLINE, (x + 16, y + 23), 9)
+            pygame.draw.circle(s, (250, 250, 255), (x + 16, y + 23), 8)
+            pygame.draw.circle(s, OUTLINE, (x + 16, y + 11), 7)
+            pygame.draw.circle(s, (250, 250, 255), (x + 16, y + 11), 6)
+            pygame.draw.circle(s, (30, 30, 30), (x + 14, y + 10), 1)
+            pygame.draw.circle(s, (30, 30, 30), (x + 18, y + 10), 1)
+            pygame.draw.polygon(s, (240, 130, 40), [(x + 16, y + 12), (x + 22, y + 13), (x + 16, y + 14)])
         elif k == "contraption":
             pygame.draw.rect(s, (150, 150, 165), (x + 6, y + 12, 20, 16))
             pygame.draw.circle(s, (200, 170, 70), (x + 16, y + 10), 6, 2)
@@ -653,6 +858,11 @@ class Renderer:
         fx = body.effect["kind"] if body.effect else None       # a potion's effect (potions.py)
         if fx == "float":
             py -= int(8 + math.sin(body.anim * 2) * 2)
+        elif fx == "featherfall":
+            py -= int(10 + math.sin(body.anim * 1.3) * 5)
+            px += int(math.sin(body.anim * 0.9) * 6)
+        elif fx == "statue":
+            bob = 0
         elif fx == "bounce" and pose == "walk":
             bob = abs(math.sin(body.anim * 7)) * 10
         elif fx == "jelly":
@@ -677,6 +887,32 @@ class Renderer:
         cx, cy = px, py - 6
         if pose == "sleep" or (body.asleep_for_night and body.visible):
             self._zzz(cx + 12, cy - 22)
+        if body.pose == "sit" and body.activity.startswith("fishing"):   # a rod and a line into the pond
+            tip = (cx + 22 * body.facing, cy - 22)
+            pygame.draw.line(self.screen, WOOD_D, (cx + 6 * body.facing, cy - 2), tip, 2)
+            bob_y = cy + 8 + int(math.sin(body.anim * 3) * 2)
+            pygame.draw.line(self.screen, (220, 220, 220), tip, (tip[0] + 6 * body.facing, bob_y), 1)
+            pygame.draw.circle(self.screen, (230, 60, 60), (tip[0] + 6 * body.facing, bob_y), 2)
+        if fx == "cart":                                     # riding the minecart
+            pygame.draw.rect(self.screen, OUTLINE, (cx - 15, cy, 30, 14), border_radius=2)
+            pygame.draw.rect(self.screen, (120, 110, 104), (cx - 14, cy + 1, 28, 12), border_radius=2)
+            for wx in (cx - 9, cx + 9):
+                pygame.draw.circle(self.screen, OUTLINE, (wx, cy + 15), 4)
+        elif fx == "sneeze":
+            for i in range(5):
+                ph = (body.anim * 1.5 + i / 5) % 1
+                pygame.draw.circle(self.screen, (255, 200 - int(120 * ph), 60), (int(cx + 10 * body.facing + ph * 22 * body.facing),
+                                   int(cy - 12 + math.sin(i * 2.3) * 10 * ph)), 2)
+        elif fx == "statue":
+            grey = pygame.Surface((36, 36), pygame.SRCALPHA)
+            pygame.draw.circle(grey, (150, 150, 160, 140), (18, 18), 17)
+            self.screen.blit(grey, (cx - 18, cy - 24))
+        elif fx == "starlight":
+            for i in range(6):
+                ph = body.anim * 2 + i
+                sx, sy = int(cx + math.cos(ph) * 18), int(cy - 12 + math.sin(ph * 1.3) * 14)
+                pygame.draw.line(self.screen, (255, 250, 200), (sx - 2, sy), (sx + 2, sy))
+                pygame.draw.line(self.screen, (255, 250, 200), (sx, sy - 2), (sx, sy + 2))
         if fx == "hiccups":
             for i in range(3):
                 ph = (body.anim * 0.7 + i / 3) % 1
@@ -814,9 +1050,42 @@ class Renderer:
             t = self.font.render(sym if sym in "!?" else "~", True, (40, 40, 50))
             self.screen.blit(t, (x - t.get_width() // 2, y - t.get_height() // 2))
 
-    def _weather_and_light(self, world, clock):
+    def _weather_and_light(self, world, clock, life=None):
         s = self.screen
         w = world.weather
+        ox, oy = self.cam
+        place = world.area_of(life.body.x, life.body.y) if life else "farm"
+        import areas
+        if place == "mine":                          # dark down there, but for the lamp it carries
+            dark = pygame.Surface((MAP_W * T, MAP_H * T), pygame.SRCALPHA)
+            dark.fill((8, 6, 12, 215))
+            if life:
+                bx, by = int(life.body.x * T + T / 2 - ox), int(life.body.y * T + T / 2 - oy)
+                for i, r in enumerate((150, 110, 80, 55)):
+                    pygame.draw.circle(dark, (8, 6, 12, 160 - i * 50 if i < 3 else 0), (bx, by), r)
+            s.blit(dark, (ox, oy))
+            return
+        if place == "tower" and areas.in_tower(int(round(life.body.x)), int(round(life.body.y))):
+            dim = pygame.Surface((MAP_W * T, MAP_H * T), pygame.SRCALPHA)
+            dim.fill((40, 30, 60, 70))
+            s.blit(dim, (ox, oy))
+            w = "indoors"
+        if place != "farm":                          # the house's window and lamp are only on the farm
+            light = clock.light()
+            if light < 1 and w != "indoors":
+                o = pygame.Surface((MAP_W * T, MAP_H * T), pygame.SRCALPHA)
+                o.fill((15, 20, 60, int((1 - light) * 165)))
+                s.blit(o, (ox, oy))
+            if w in ("rain", "snow"):
+                for i, (x, y) in enumerate(self.rain):
+                    if w == "rain":
+                        y, x = (y + 9) % (MAP_H * T), (x - 2) % SW
+                        pygame.draw.line(s, (170, 190, 230), (x + ox, y + oy), (x - 2 + ox, y + 6 + oy))
+                    else:
+                        y, x = (y + 1.2) % (MAP_H * T), (x + math.sin(time.time() + i) * 0.5) % SW
+                        pygame.draw.circle(s, (250, 250, 255), (int(x + ox), int(y + oy)), 2)
+                    self.rain[i] = (x, y)
+            return
         hx, hy, hw, hh = HOUSE
         roof = pygame.Rect(hx * T, hy * T, hw * T, (hh - 1) * T)
         if w in ("rain", "snow"):
@@ -897,10 +1166,11 @@ class Renderer:
         lines = self.wrap(text, self.font, 230)[:5]
         w = max(self.font.size(l)[0] for l in lines) + 16
         h = len(lines) * 17 + 10
-        cx = int(body.x * T + T / 2)
-        top = int(body.y * T) - h - 26
+        bx, by = body.x * T - self.cam[0], body.y * T - self.cam[1]      # on screen
+        cx = int(bx + T / 2)
+        top = int(by) - h - 26
         if top < 4:
-            top = int(body.y * T) + T + 10
+            top = int(by) + T + 10
         x = max(4, min(SW - w - 4, cx - w // 2))
         think = kind == "think"
         fill = (236, 240, 250) if think else (255, 255, 255)
@@ -910,8 +1180,8 @@ class Renderer:
             for i, r in enumerate((4, 3)):
                 pygame.draw.circle(self.screen, fill, (cx + 4, top + h + 6 + i * 7), r)
         else:
-            tail_y = top + h if top < body.y * T else top
-            dy = 8 if top < body.y * T else -8
+            tail_y = top + h if top < by else top
+            dy = 8 if top < by else -8
             pygame.draw.polygon(self.screen, fill, [(cx - 6, tail_y - (1 if dy > 0 else -1)),
                                                     (cx + 6, tail_y - (1 if dy > 0 else -1)), (cx, tail_y + dy)])
         colr = (80, 80, 110) if think else (30, 30, 40)
@@ -939,7 +1209,9 @@ class Renderer:
         now = life.clock.now()
         icon = {"sunny": "sun", "cloudy": "cloud", "rain": "rain", "snow": "snow"}[w.weather]
         name = m.s["name"] or "an egg"
-        left = f"{name}  {now:%a %H:%M}  {w.season}, {icon}"
+        import areas
+        place = areas.NAMES.get(w.area_of(life.body.x, life.body.y), "")
+        left = f"{name}  {now:%a %H:%M}  {w.season}, {icon}" + (f"  ·  {place}" if place and place != "the farm" else "")
         s.blit(self.font.render(left, True, (245, 235, 210)), (8, y0 + 4))
         act = life.status or life.body.activity
         s.blit(self.small.render(act[:34], True, (190, 180, 200)), (8, y0 + 19))
@@ -1006,6 +1278,15 @@ class Renderer:
             line(f"Last night: {f['notes'][-1]['text']}"[:200], col=(230, 200, 255))
         y += 6
         from mind import QUIRKS
+        sh = m.get("sheet") or {}
+        manner = life.mind.manner() + (f", in a {m['manner_patch']} patch" if m.get("manner_patch") else "")
+        line(f"{manner.capitalize()}." + (f" {sh['voice']}" if sh.get("voice") else ""), col=(255, 200, 150))
+        if sh.get("catchphrases"):
+            line("Says: " + "  ".join(f'"{c}"' for c in sh["catchphrases"]), col=(255, 200, 150))
+        if sh.get("running_jokes") or sh.get("pet_peeves"):
+            line("; ".join(x for x in (sh.get("running_jokes") or [])[:1] + [f"can't stand {p}" for p in
+                                                                             (sh.get("pet_peeves") or [])[:1]]),
+                 col=(255, 200, 150))
         line("Quirks: " + (", ".join(m["quirks"]) or "none"), col=(200, 220, 255))
         line("Traits: " + (", ".join(m["traits"][-6:]) or "none yet"), col=(200, 220, 255))
         top = lambda d: ", ".join(k for k, _ in sorted(d.items(), key=lambda kv: -kv[1])[:6]) or "nothing yet"
@@ -1073,14 +1354,16 @@ class Renderer:
         surf.fill((25, 22, 32, 230))
         s.blit(surf, (20, 20))
         known = set(mind.s.get("recipes_known", []))
-        ready = {r["name"] for r in crafting.discoverable(mind)}
-        cols = {"building": (34, 30), "gathering": (420, 30), "alchemy": (420, 150)}
-        for tree, (x, y) in cols.items():
+        ready = {r["name"] for r in crafting.discoverable(mind, life.world)}
+        columns = ((34, ["building", "fishing", "mining"]), (420, ["gathering", "alchemy", "cooking", "smithing"]))
+        for x, trees in columns:
+          y = 30
+          for tree in trees:
             rs = [r for r in crafting.recipes() if r["tree"] == tree]
             got = sum(r["name"] in known for r in rs)
             head = f"{tree.title()}  (level {crafting.tree_level(mind, tree)}, {got} of {len(rs)} found)"
             s.blit(self.font.render(head, True, (255, 220, 150)), (x, y))
-            y += self.font.get_height() + 2
+            y += self.font.get_height() + 1
             for r in sorted(rs, key=lambda r: (r["level"], r["name"])):
                 if r["name"] in known:
                     fx = potions.EFFECTS.get(r.get("potion"), (0, ""))[1] if r["place"] == "brew" else r["desc"]
@@ -1088,14 +1371,17 @@ class Renderer:
                 elif r["name"] in ready:
                     text, col = f"???  ({r['hint']}ing might find it)", (250, 220, 120)
                 else:
-                    if crafting.tree_level(mind, r["tree"]) < r["level"]:
+                    if r.get("where") and r["where"] != "farm" and not life.world.is_open(r["where"]):
+                        why = "somewhere it hasn't been yet"
+                    elif crafting.tree_level(mind, r["tree"]) < r["level"]:
                         why = f"needs {crafting.TREES[r['tree']]} level {r['level']}"
                     else:
                         why = "comes after the " + ", ".join(a for a in r["after"] if a not in known)
                     text, col = f"???  ({why})", (150, 140, 160)
                 for l in self.wrap(text, self.small, 350)[:1]:
                     s.blit(self.small.render(l, True, col), (x + 8, y))
-                    y += self.small.get_height() + 1
+                    y += self.small.get_height()
+            y += 8
         hint = self.small.render("Tap to close", True, (160, 150, 170))
         s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
 
@@ -1217,7 +1503,7 @@ class Renderer:
     def thing_at(self, life, pos):
         if pos[1] >= MAP_H * T:
             return None
-        return life.world.movable_at(pos[0] // T, pos[1] // T)
+        return life.world.movable_at(*self.to_tile(pos))
 
     # ================================================================ frame
     def draw(self, life):
@@ -1227,15 +1513,27 @@ class Renderer:
         if sig != self.bg_sig:
             self._build_bg(w, n_books)
             self.bg_sig = sig
-        self.screen.blit(self.bg, (0, 0))
-        self._water_shimmer(w)
-        self._crops(w)
-        self._forage(w)
-        self._mailbox_flag(w)
-        self._build_life(life)
-        self._creature(life.body, life.mind)
-        self._weather_and_light(w, life.clock)
-        self._lantern_glow(life)
+            if self.view is None or self.view.get_size() != self.bg.get_size():
+                self.view = pygame.Surface(self.bg.get_size())
+        # The view follows the creature from area to area: draw the world in world coordinates
+        # onto self.view (refreshing only the area on screen), then show that area.
+        ax, ay = int(round(life.body.x)) // MAP_W, int(round(life.body.y)) // MAP_H
+        self.cam = (ax * MAP_W * T, ay * MAP_H * T)
+        area = pygame.Rect(self.cam, (MAP_W * T, MAP_H * T))
+        self.view.blit(self.bg, self.cam, area)
+        screen, self.screen = self.screen, self.view
+        try:
+            self._water_shimmer(w)
+            self._crops(w)
+            self._forage(w)
+            self._mailbox_flag(w)
+            self._build_life(life)
+            self._creature(life.body, life.mind)
+            self._weather_and_light(w, life.clock, life)
+            self._lantern_glow(life)
+        finally:
+            self.screen = screen
+        self.screen.blit(self.view, (0, 0), area)
         self._drag_ghost()
         self._bubble(life.body)
         self._toast(life)
@@ -1244,9 +1542,18 @@ class Renderer:
         self._hud(life)
         self._gift_menu(life)
 
+    def to_world(self, pos):
+        """A point on screen -> the same point in world pixels (the view shows one area)."""
+        return pos[0] + self.cam[0], pos[1] + self.cam[1]
+
+    def to_tile(self, pos):
+        x, y = self.to_world(pos)
+        return int(x // T), int(y // T)
+
     def creature_hit(self, life, pos):
         b = life.body
-        return b.visible and math.hypot(pos[0] - (b.x * T + T / 2), pos[1] - (b.y * T + T / 2)) < 22
+        px, py = self.to_world(pos)
+        return b.visible and math.hypot(px - (b.x * T + T / 2), py - (b.y * T + T / 2)) < 22
 
     def mailbox_hit(self, pos):
-        return pygame.Rect(MAILBOX[0] * T, MAILBOX[1] * T, T, T).collidepoint(pos)
+        return pygame.Rect(MAILBOX[0] * T, MAILBOX[1] * T, T, T).collidepoint(self.to_world(pos))

@@ -12,7 +12,8 @@ Four ways, each a visible moment (a "!" over its head) and a line in its diary:
                  recipes that use it come easier (mind.saw).
   experimenting  at the mortar, it mixes odd mushrooms with pond water (and moss): mostly
                  a puff of smoke, sometimes a new brew. Two odd mushrooms at once make a
-                 muddle.
+                 muddle. At the campfire, it throws food together: mostly charcoal or a
+                 suspicious stew, sometimes a new dish.
 
 Only recipes it could know are in play: its level in that tree is high enough and the recipes
 they build on are known (crafting.discoverable). Chances grow with the tree's skill level and
@@ -39,6 +40,10 @@ TREE_TAGS = {
     "gathering": {"tools", "foraging", "stone", "rocks", "geology", "forest", "craft"},
     "alchemy": {"alchemy", "chemistry", "mushrooms", "fungi", "potions", "magic"},
     "farming": {"farming", "crops", "soil", "gardening"},
+    "fishing": {"fish", "fishing", "pond", "water", "frogs", "rivers"},
+    "cooking": {"food", "cooking", "bread", "preserving", "recipes", "baking"},
+    "mining": {"mining", "minerals", "geology", "rocks", "stone", "caves", "fossils"},
+    "smithing": {"smithing", "metal", "forge", "copper", "iron", "metalwork"},
 }
 MISHAPS = ["glued its own foot to the desk", "built something that immediately fell over",
            "got a twig stuck in its ear", "invented a thing that does nothing at all, beautifully",
@@ -76,7 +81,7 @@ def tinker_ideas(world, mind):
         return []
     n = crafting.needs(world, mind)
     out = []
-    for r in crafting.discoverable(mind):
+    for r in crafting.discoverable(mind, world):
         if r["hint"] == "experiment":
             continue
         o = overlap(r, world, mind)
@@ -127,12 +132,12 @@ def tinker(world, mind):
     return None, None
 
 
-def from_book(mind, tags):
+def from_book(mind, tags, world=None):
     """Reading can give it an idea in a tree the book is about. Returns a line or None."""
     tags = {t.lower() for t in tags}
     if found_one_today(mind):
         return None
-    ideas = [r for r in crafting.discoverable(mind) if TREE_TAGS.get(r["tree"], set()) & tags]
+    ideas = [r for r in crafting.discoverable(mind, world) if TREE_TAGS.get(r["tree"], set()) & tags]
     if not ideas or random.random() > READ_CHANCE:
         return None
     reading = [r for r in ideas if r["hint"] == "read"]
@@ -175,11 +180,15 @@ def brew(world, mind):
         mind.event(f"mixed {odd[0]} and {odd[1]} by mistake and made a muddle", "brewed")
         return "muddle", "muddle", "Oops. That's a muddle."
     mix = {random.choice(odd), "pond water"}
-    if _held(world, "moss") and random.random() < 0.5:
+    third = [k for k in ("coal", "feather", "clay", "gem") if _held(world, k)] \
+        if (world.fixture("alembic") or {}).get("state") == "mended" else []
+    if third and random.random() < 0.4:              # the alembic opens up stranger mixtures
+        mix.add(random.choice(third))
+    elif _held(world, "moss") and random.random() < 0.5:
         mix.add("moss")
     match = next((r for r in crafting.recipes() if r["place"] == "brew" and set(r["materials"]) == mix), None)
     _take(world, mix)
-    if match and match in crafting.discoverable(mind) and not found_one_today(mind):
+    if match and match in crafting.discoverable(mind, world) and not found_one_today(mind):
         learn(mind, match, "experiment")
         world.add_item(match["name"])
         mind.practice("alchemy", 3)
@@ -188,3 +197,102 @@ def brew(world, mind):
     mind.event(f"tried mixing {' and '.join(sorted(mix))}: {random.choice(FIZZLES)}")
     mind.nudge(happiness=-0.03, grumpiness=0.03, silliness=0.05)
     return "fizzled", None, None
+
+
+# --- cooking --------------------------------------------------------------------
+from world import RAW_FOOD  # noqa: E402
+
+SUSPICIOUS = "suspicious stew"     # what a failed experiment makes, if it isn't charcoal
+
+
+def can_cook(world):
+    return bool(world.builds("campfire")) and any(_held(world, k) for k in RAW_FOOD)
+
+
+def cookable(world, mind):
+    """Known dishes it has everything for (stews need the stew pot)."""
+    return [r for r in crafting.known(mind, brews="dish") if not crafting.missing(r, world)
+            and ("stew pot" not in r["after"] or world.has_tool("stew_pot"))]
+
+
+def cook(world, mind):
+    """A session at the campfire. Cooks a known dish, or experiments.
+    Returns (outcome, item or None, line): made, discovered, suspicious or burnt."""
+    known = cookable(world, mind)
+    if known and random.random() < 0.75:
+        r = random.choice(known)
+        _take(world, r["materials"] if all(v == 1 for v in r["materials"].values())
+              else [k for k, v in r["materials"].items() for _ in range(v)])
+        world.add_item(r["name"])
+        mind.practice("cooking", 2)
+        mind.event(f"cooked a {r['name']}", "cooked")
+        return "made", r["name"], None
+    raw = [k for k in RAW_FOOD if _held(world, k)]
+    if not raw:
+        return "burnt", None, None
+    pick = random.sample(raw, min(len(raw), random.choice((1, 1, 2))))
+    match = next((r for r in crafting.recipes() if r["place"] == "dish" and set(r["materials"]) == set(pick)
+                  and all(world.have(k) >= v for k, v in r["materials"].items())), None)
+    if match and match in crafting.discoverable(mind, world) and not found_one_today(mind) \
+            and ("stew pot" not in match["after"] or world.has_tool("stew_pot")):
+        _take(world, [k for k, v in match["materials"].items() for _ in range(v)])
+        learn(mind, match, "experiment")
+        world.add_item(match["name"])
+        mind.practice("cooking", 3)
+        return "discovered", match["name"], f"Oh! {match['name'].capitalize()}!"
+    _take(world, pick)
+    mind.practice("cooking", 1)
+    if random.random() < 0.5:
+        world.add_item(SUSPICIOUS)
+        mind.event(f"threw {' and '.join(pick)} in a pot and made a suspicious stew")
+        return "suspicious", SUSPICIOUS, random.choice(["It's... a stew.", "I'm not sure what this is.",
+                                                       "It's looking back at me."])
+    world.add_item("charcoal")
+    mind.event(f"tried cooking {' and '.join(pick)} and made charcoal")
+    mind.nudge(happiness=-0.03, grumpiness=0.03, silliness=0.03)
+    return "burnt", None, None
+
+
+# --- smithing (the tower's forge, once mended) -----------------------------------
+SMITH_POOL = ["copper ore", "iron ore", "coal", "copper ingot", "iron ingot"]
+
+
+def can_smith(world):
+    return (world.fixture("forge") or {}).get("state") == "mended" and any(_held(world, k) for k in SMITH_POOL)
+
+
+def smithable(world, mind):
+    return [r for r in crafting.known(mind, brews="smelt") if not crafting.missing(r, world)]
+
+
+def smith(world, mind):
+    """A session at the forge. Returns (outcome, item or None, line): made, discovered or slag."""
+    known = smithable(world, mind)
+    if known and random.random() < 0.75:
+        r = random.choice(known)
+        _take(world, r["materials"])
+        world.add_item(r["name"])
+        mind.practice("smithing", 3)
+        mind.event(f"forged {crafting_a(r['name'])}", "forged")
+        return "made", r["name"], None
+    held = [k for k in SMITH_POOL if _held(world, k)]
+    if not held:
+        return "slag", None, None
+    pick = random.sample(held, min(len(held), random.choice((1, 2))))
+    match = next((r for r in crafting.recipes() if r["place"] == "smelt" and set(r["materials"]) == set(pick)), None)
+    if match and match in crafting.discoverable(mind, world) and not found_one_today(mind):
+        _take(world, pick)
+        learn(mind, match, "experiment")
+        world.add_item(match["name"])
+        mind.practice("smithing", 3)
+        return "discovered", match["name"], f"Look! {crafting_a(match['name']).capitalize()}!"
+    _take(world, pick)
+    world.add_item("slag")
+    mind.practice("smithing", 1)
+    mind.event(f"heated {' and '.join(pick)} in the forge and got a lump of slag")
+    mind.nudge(happiness=-0.03, grumpiness=0.04, silliness=0.02)
+    return "slag", None, random.choice(["Slag. Lovely.", "That's not a sword.", "It was meant to be a pipe."])
+
+
+def crafting_a(name):
+    return a(name)

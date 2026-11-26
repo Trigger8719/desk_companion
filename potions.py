@@ -18,8 +18,15 @@ EFFECTS = {
     "homing":  (0, "blinked home on purpose"),
     "muddle":  (10, "walked backwards and talked backwards"),
     "smoke":   (0.15, "was briefly on fire (a bit)"),
+    "sneeze":  (15, "sneezed sparks everywhere"),
+    "featherfall": (20, "drifted about like a leaf"),
+    "statue":  (3, "froze solid mid-pose, like a statue"),
+    "starlight": (20, "sparkled and talked utter nonsense"),
+    "cart":    (2, "rode the minecart"),            # not a brew: the minecart ride
 }
-SPEED = {"jelly": 0.6, "bounce": 1.25}     # walking speed while it lasts
+SPEED = {"jelly": 0.6, "bounce": 1.25, "featherfall": 0.7, "cart": 3.0}     # walking speed while it lasts
+NONSENSE = ["The moon owes me a sock.", "Wibble. Correct.", "I am the turnip now.", "Spoons are just shy forks.",
+            "Blorp.", "The stars said hello. Rude of them."]
 
 
 def effect_of(item):

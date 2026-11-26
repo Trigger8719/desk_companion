@@ -1,6 +1,7 @@
 # Expansion design: new areas, discoverable recipes, tech trees
 
-Status: phase 1 (discovery, tools, mushroom alchemy on the farm) is built. The rest is the plan.
+Status: phase 1 (discovery, tools, mushroom alchemy), fishing and cooking, and the AI-written
+character sheet (section 6) are built. The areas (woods, mine, tower) and the economy are the plan.
 
 The aim is an entertaining creature to glance at while working. Everything below is there to
 give it (a) visible, comic things to do, (b) a sense of progress it works towards, and (c)

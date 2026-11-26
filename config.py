@@ -39,7 +39,8 @@ def use_data_root(root):
 # --- Screen (official Raspberry Pi 7" display is 800x480) -------------------
 SCREEN_W, SCREEN_H = 800, 480
 TILE = 32
-MAP_W, MAP_H = 25, 14                    # 25*32 = 800 wide, 14*32 = 448 tall + 32px status bar
+MAP_W, MAP_H = 25, 14                    # one screen (one area): 25*32 = 800 wide, 14*32 = 448 + 32px bar
+WORLD_W, WORLD_H = MAP_W * 3, MAP_H * 2  # the whole world: 3x2 areas (see areas.py)
 FPS = 20                                 # gentle on a Pi
 FULLSCREEN = os.environ.get("DESK_COMPANION_FULLSCREEN", "0") == "1"
 
@@ -86,7 +87,8 @@ LONELY_AFTER_MINUTES = 45
 
 # --- Library ----------------------------------------------------------------
 LIBRARY_MAX_CHARS = 3000                 # per book (text after the title/tags header); longer is cut off
-MAX_READS_PER_DAY = 5                    # research sessions (AI calls) per workday
+MAX_READS_PER_DAY = 5                    # research sessions (AI calls) per workday, for a very curious creature
+                                         # (fewer for less curious ones: mind.reads_per_day)
 
 # New books from Wikipedia each workday morning (see feed.py). Off with DESK_COMPANION_FEED=0.
 FEED_ENABLED = os.environ.get("DESK_COMPANION_FEED", "1") != "0"

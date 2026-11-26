@@ -116,6 +116,8 @@ def _row(life, day_iso):
             f"  interests: {interests or 'none'}\n"
             f"  built:     {', '.join(made) or 'nothing'}" + (f"   project: {s['project']}" if s.get("project") else "") + "\n"
             f"  knows:     {', '.join(s.get('recipes_known', [])) or 'nothing yet'}\n"
+            f"  character: {len(s.get('sheet_log', []))} edits, {s.get('reflections_total', 0)} reflections; "
+            f"says {' / '.join((s.get('sheet') or {}).get('catchphrases', [])) or '-'}\n"
             f"  requests:  {', '.join(f'{n} {k}' for k, n in reqs.items()) or 'none'}   "
             f"creations: {len(s['creations'])}   books read: {len(s['reading'])}   crops: {len(w.get('crops', []))}\n"
             f"  mood:      {mood}   (lowest-highest while awake)\n"
@@ -215,6 +217,8 @@ def _summary(life, you, seed):
             "passions": list(s.get("passions", [])), "manner": life.mind.manner(),
             "manner_patch": s.get("manner_patch"), "core": dict(s.get("core", {})), "birth": _birth,
             "recipes_known": list(s.get("recipes_known", [])),
+            "sheet": dict(s.get("sheet") or {}), "sheet_edits": len(s.get("sheet_log", [])),
+            "reflections": s.get("reflections_total", 0),
             "pinned_nights": pinned, "happiness_swing": statistics.median(swings) if swings else 0.0,
             "grumpiness_awake": statistics.mean(grump) if grump else 0.0}
 
@@ -324,8 +328,10 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
 
     problems = []
     brain = OfflineBrain(delay=0, think_every=(150, 450))     # about a real model's pace
+    from life import Life as _L
+    _L.SAVE_EVERY = 600                                        # pretend seconds: saving is the slow part
     life = Life(brain, SimClock(pretend), threaded=False)
-    brain.mind = life.mind                                     # so its answers fit this creature
+    brain.mind, brain.world = life.mind, life.world            # so its answers fit this creature
     if manner and not from_save:                               # hatch it as this manner (--diversity)
         from mind import ARCHETYPES
         s = life.mind.s
