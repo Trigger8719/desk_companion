@@ -669,7 +669,7 @@ class Renderer:
             pygame.draw.rect(self.screen, WOOD_L, (cx - 6, cy - 31, 12, 9), border_radius=2)
         if body.emote:
             sym = body.emote[0]
-            colr = {"♥": (235, 70, 90), "!": (250, 220, 60), "?": (240, 240, 255), "♪": (150, 120, 240)}.get(sym, (240, 240, 240))
+            colr = {"♥": (235, 70, 90), "!": (250, 220, 60), "?": (240, 240, 255), "♪": (150, 120, 240), "~": (150, 160, 180)}.get(sym, (240, 240, 240))
             self._emote(cx, cy - 30, sym, colr)
 
     def _body(self, s, cx, cy, f, pose, body, mind, col):

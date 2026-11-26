@@ -31,6 +31,7 @@ from pathlib import Path
 import config
 from world import Clock
 
+_feel, _dull, _range = {}, {}, {}   # _range: day -> {mood key: [low, high]} while awake   # day -> per-activity feelings and dull counts, noted just before it sleeps
 DAY_STEP = 0.25      # seconds of pretend time per update while it's up and about
 NIGHT_STEP = 60.0    # while it's asleep and nothing is waiting on the brain
 
@@ -62,24 +63,29 @@ def _first_morning():
 def _row(life, day_iso):
     s, w = life.mind.s, life.world.d
     stats = next((h["stats"] for h in reversed(s["history"]) if h["day"] == day_iso), {})
-    top = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda kv: -kv[1])[:4]) or "nothing"
+    feel = _feel.get(day_iso, {})
+    top = ", ".join(f"{k} {v:.0f}m ({feel.get(k, 0):+.1f})"
+                    for k, v in sorted(stats.items(), key=lambda kv: -kv[1])[:5]) or "nothing"
     skills = ", ".join(f"{k[:5]} {life.mind.level(k)} ({s['skills'][k]:.0f}xp)" for k in s["skills"])
     interests = ", ".join(f"{k} {v:.2f}" for k, v in sorted(s["interests"].items(), key=lambda kv: -kv[1])[:4])
     made = [b["kind"] for b in w.get("builds", []) + w.get("tools", [])]
     reqs = {}
     for r in s["requests"]:
         reqs[r["status"]] = reqs.get(r["status"], 0) + 1
-    mood = " ".join(f"{k[0].upper()}{v:.1f}" for k, v in s["mood"].items())
+    rng = _range.get(day_iso, {})
+    mood = "  ".join(f"{k[:5]} {lo:.1f}-{hi:.1f}" for k, (lo, hi) in rng.items())
+    dull = _dull.get(day_iso, {})
     day = datetime.fromisoformat(day_iso)
     return (f"\n{day:%a %d %b}  (workday {s['workdays_lived']})\n"
-            f"  did:       {top}\n"
+            f"  time:      {top}   (minutes, how it felt -1..1)\n"
+            f"  got dull:  {', '.join(f'{k} x{n}' for k, n in sorted(dull.items(), key=lambda kv: -kv[1])) or 'nothing'}\n"
             f"  skills:    {skills}\n"
             f"  quirks:    {', '.join(s['quirks']) or 'none'}   traits: {len(s['traits'])}\n"
             f"  interests: {interests or 'none'}\n"
             f"  built:     {', '.join(made) or 'nothing'}" + (f"   project: {s['project']}" if s.get("project") else "") + "\n"
             f"  requests:  {', '.join(f'{n} {k}' for k, n in reqs.items()) or 'none'}   "
             f"creations: {len(s['creations'])}   books read: {len(s['reading'])}   crops: {len(w.get('crops', []))}\n"
-            f"  mood:      {mood}")
+            f"  mood:      {mood}   (lowest-highest while awake)")
 
 
 def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
@@ -129,6 +135,11 @@ def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
             life.run_jobs()
 
             now = datetime.fromtimestamp(pretend.t)
+            if life.awake_time() and not life.body.asleep_for_night:
+                r = _range.setdefault(now.date().isoformat(), {})
+                for k, v in list(life.mind.mood.items()) + [("boredom", life.mind.s["boredom"])]:
+                    lo, hi = r.get(k, (v, v))
+                    r[k] = (min(lo, v), max(hi, v))
             if attentive and life.awake_time() and now.hour != last_hour:
                 last_hour = now.hour
                 if random.random() < 0.4:
@@ -140,6 +151,11 @@ def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
                         life.gift(r["item"], r["qty"])
 
             s = life.mind.s
+            st = s["stats"]
+            if st["minutes"] and life.body.asleep_for_night:       # the day's feelings, before sleep clears them
+                day = s.get("last_awake_day")
+                _feel[day] = {k: st["feel"].get(k, 0) / v for k, v in st["minutes"].items() if v}
+                _dull[day] = dict(st["dull"])
             if len(s["dreams"]) > seen_dreams:
                 seen_dreams = len(s["dreams"])
                 print(f"\n  ~ weekend dream: {s['dreams'][-1].get('title')}   quirks now: {', '.join(s['quirks'])}")

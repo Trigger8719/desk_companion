@@ -37,6 +37,7 @@ class Creature:
         self.focus_until = 0
         self.want_plant = None
         self.recent = []            # recent activity names (for variety)
+        self.doing = None           # activity key it's spending its time on (mind.spend)
         self.bubble = None          # (text, kind, until)  kind: say/think
         self.emote = None           # (symbol, until)
         self.asleep_for_night = False
@@ -77,6 +78,7 @@ class Creature:
                       Step("wait", secs=1e9, pose="sleep", label="asleep in bed")]
         self.path = []
         self.asleep_for_night = True
+        self.doing = None
 
     def wake(self):
         self.asleep_for_night = False
@@ -97,6 +99,8 @@ class Creature:
             if self.asleep_for_night:
                 return
             self._choose(clock)
+        if self.doing and not self.asleep_for_night:
+            self.mind.spend(self.doing, dt * clock.speed / 60)
         self._run_step(dt)
         self.world.d["pos"] = [round(self.x), round(self.y)]
 
@@ -181,7 +185,7 @@ class Creature:
         free = w.pocket_slots() - len(w.inventory)
         fetch = self._wanted_from_chest()
         if free <= 0 or (free == 1 and random.random() < 0.5) or fetch:
-            add("stash", 4.0 if free <= 0 else 1.6, self._plan_stash, "home")
+            add("stash", 4.0 if free <= 0 else 1.6, self._plan_stash)   # a chore, not a pastime
         daily = mind.daily(w.d.get("day") or "")
         proj = crafting.get(mind.s.get("project"))
         if mind.s.get("project") and (not proj or w.count_made(proj["name"]) >= proj["max"]):
@@ -225,9 +229,13 @@ class Creature:
             if steps:
                 self.recent = (self.recent + [name])[-8:]
                 mind.did(key)
-                self.steps = steps
+                self.steps, self.doing = steps, key
+                label = next((st.label for st in steps if st.label), None)
+                felt = mind.begin(key, label)
+                if felt:
+                    self.emote_({"fresh": "!", "dull": "~", "comfort": "♪"}[felt])
                 return
-        self.steps = [Step("wait", secs=3, label="dithering")]
+        self.steps, self.doing = [Step("wait", secs=3, label="dithering")], None
 
     # ---------- plans ----------
     def _plan_water(self, dry):
@@ -252,7 +260,7 @@ class Creature:
             if crop:
                 self.mind.practice("farming", 2)
                 feel = self.mind.likes(crop)
-                self.mind.nudge(happiness=0.08 + 0.1 * feel, energy=-0.02)
+                self.mind.enjoy(happiness=0.08 + 0.1 * feel, energy=-0.02)
                 self.emote_("♥" if feel > 0.2 else "!")
                 self.mind.event(f"harvested a {crop}" + (" (my favourite!)" if feel > 0.3 else ""), "harvest")
         return [Step("goto", p, label="harvesting"), Step("do", secs=2.0, pose="work", fn=done)]
@@ -278,7 +286,7 @@ class Creature:
         def done():
             self.world.till(*p)
             self.mind.practice("farming", 1.5)
-            self.mind.nudge(energy=-0.04)
+            self.mind.enjoy(energy=-0.04)
             self.mind.event("dug a new plot in the farm")
         return [Step("goto", p, label="digging a new plot"), Step("do", secs=3.5, pose="work", fn=done)]
 
@@ -294,10 +302,10 @@ class Creature:
             self.mind.practice("foraging", 1)
             feel = self.mind.likes(item)
             if feel < -0.2:
-                self.mind.nudge(happiness=-0.05, grumpiness=0.04)
+                self.mind.enjoy(happiness=-0.05, grumpiness=0.04)
                 self.emote_("…")
             else:
-                self.mind.nudge(happiness=0.04 + 0.08 * max(0, feel), curiosity=0.03)
+                self.mind.enjoy(happiness=0.04 + 0.08 * max(0, feel), curiosity=0.03)
                 self.emote_("!")
             self.mind.event(f"found a {item}" + (" (ugh)" if feel < -0.2 else ""), "found")
         return [Step("goto", p, label=f"investigating something"), Step("do", secs=1.5, pose="work", fn=done)]
@@ -320,7 +328,7 @@ class Creature:
 
     def _plan_pond(self):
         def done():
-            self.mind.nudge(grumpiness=-0.05, happiness=0.03)
+            self.mind.enjoy(grumpiness=-0.05, happiness=0.03)
             if random.random() < 0.3:
                 self.mind.event("sat by the pond for a while")
         return [Step("goto", SPOTS["pond"], label="going to the pond"),
@@ -364,14 +372,14 @@ class Creature:
             self.wants_read = book.id   # life.py notices and asks the brain to research it
         def done():
             self.reading = None
-            self.mind.nudge(curiosity=-0.04, energy=-0.02)
+            self.mind.enjoy(curiosity=-0.04, energy=-0.02)
         return [Step("goto", INSIDE["read"], label="browsing the bookshelf"),
                 Step("do", secs=2, pose="work", fn=start, label=f"picking out '{book.title[:24]}'"),
                 Step("do", secs=random.uniform(35, 70), pose="read", fn=done, label=f"reading '{book.title[:28]}'")]
 
     def _plan_home(self):
         def done():
-            self.mind.nudge(energy=0.05, grumpiness=-0.03)
+            self.mind.enjoy(energy=0.05, grumpiness=-0.03)
         spot, label = random.choice([(INSIDE["rug"], "lounging on the rug"), (INSIDE["desk"], "fiddling at its desk"),
                                      ((3, 3), "pottering about inside"), ((6, 3), "tidying up")])
         return [Step("goto", spot, label="going home"),
@@ -381,7 +389,7 @@ class Creature:
     def _plan_rest(self):
         secs = random.uniform(60, 180) * (1.6 if self.mind.has("napper") else 1)
         def done():
-            self.mind.nudge(energy=0.25)
+            self.mind.enjoy(energy=0.25)
             self.mind.event("had a nap")
         here = self.tile
         return [Step("do", secs=1, pose="idle", fn=lambda: self.emote_("z"), label="yawning"),
@@ -394,14 +402,14 @@ class Creature:
         def done():
             if self.world.take_item(item):
                 feel = self.mind.likes(item)
-                self.mind.nudge(energy=0.2, happiness=0.05 + 0.1 * feel)
+                self.mind.enjoy(energy=0.2, happiness=0.05 + 0.1 * feel)
                 self.emote_("♥" if feel > 0.2 else "~")
                 self.mind.event(f"ate a {item}")
         return [Step("do", secs=3, pose="eat", fn=done, label=f"munching a {item}")]
 
     def _plan_dance(self):
         def done():
-            self.mind.nudge(silliness=-0.05, happiness=0.06, energy=-0.03)
+            self.mind.enjoy(silliness=-0.05, happiness=0.06, energy=-0.03)
         return [Step("do", secs=random.uniform(4, 8), pose="dance", fn=done, label="dancing")]
 
     def _plan_decorate(self, creation):
@@ -429,11 +437,11 @@ class Creature:
                 asked = next((r for r in self.mind.open_requests() if r["item"].lower() == item.lower()), None)
                 if asked:
                     asked["status"] = "granted"
-                    self.mind.nudge(happiness=0.3, grumpiness=-0.2)
+                    self.mind.enjoy(happiness=0.3, grumpiness=-0.2)
                     self.mind.event(f"Aaron brought me the {item} I asked for! ({asked.get('reason', '')})", "gift")
                     self.say(f"The {item}! You remembered!")
                 else:
-                    self.mind.nudge(happiness=0.15 + 0.1 * feel, grumpiness=-0.1)
+                    self.mind.enjoy(happiness=0.15 + 0.1 * feel, grumpiness=-0.1)
                     self.mind.event(f"found a gift from Aaron in the mailbox: {qty} {item}", "gift")
             self.emote_("♥")
         return [Step("goto", SPOTS["mailbox"], label="checking the mailbox"),
@@ -532,7 +540,7 @@ class Creature:
                 self.mind.practice("foraging", 1)
                 self.mind.event(f"gathered {got} {item}")
                 self.emote_("!")
-            self.mind.nudge(energy=-0.03)
+            self.mind.enjoy(energy=-0.03)
         return [Step("goto", spot, label=verb), Step("do", secs=4, pose="work", fn=done)]
 
     def _plan_project(self, recipe):
@@ -584,7 +592,7 @@ class Creature:
             self.mind.daily(w.d.get("day") or "")["builds"] += 1
             self.mind.practice("building", 6 + 4 * recipe["skill"])
             self.mind.add_interest("building", 0.05)
-            self.mind.nudge(happiness=0.15, energy=-0.08)
+            self.mind.enjoy(happiness=0.15, energy=-0.08)
             self.mind.event(f"built a {recipe['name']}!", "built")
             self.say(f"Done! One {recipe['name']}.", "say")
             self.emote_("♪")

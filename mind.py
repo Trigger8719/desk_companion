@@ -14,6 +14,22 @@ Three speeds of change
                 description each weekend (identity.py). How it's actually drawn is
                 yours to sculpt in appearance.json.
 
+Repetition and novelty
+----------------------
+It habituates. What it has spent a lot of its recent time on gets dull (boredom
+builds and happiness drops); something it hasn't done lately feels fresh. Losses loom
+larger than gains (loss aversion: people feel a loss about twice as strongly as an equal
+gain), so a dull repeat costs REPEAT_COST = 2x what a fresh thing gives, NOVELTY_GAIN =
+1.3x. When it's bored, a favourite activity cheers it up instead of wearing it down,
+and bored, it goes looking for something new.
+
+Mood colours what it learns
+---------------------------
+How it felt while doing something (its mood at the time) is added up per activity
+through the day. At night that decides which way each interest moves: enjoyed things
+grow, dull or miserable ones fade and can turn into dislikes, however much time it
+spent on them. Opinions it forms are warmer in a good mood and harsher in a bad one.
+
 Memory works the same way: the day's raw events pile up in `today`, and at
 sleep they are condensed into a few `core_memories` plus a diary entry.
 """
@@ -55,6 +71,16 @@ HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "explore": "wanderer
                 "read": "bookworm", "build": "tinkerer", "pond": "pond_philosopher", "dance": "dancer",
                 "eat": "gourmand", "rest": "napper", "home": "homebody"}
 
+# --- repetition and novelty (see the top of this file) ---
+FEEL_UNIT = 0.03             # happiness from an ordinary pleasant change
+NOVELTY_GAIN = 1.3           # x FEEL_UNIT for something it hasn't done lately
+REPEAT_COST = 2.0            # x FEEL_UNIT for the same thing over and over
+FAMILIAR_HALF_LIFE = 40      # minutes: how long "lately" lasts
+DULL_SHARE = 0.4             # share of its recent time on one thing before that thing gets dull
+DULL_MINUTES = 15            # ...and at least this much of it
+FRESH_GAP = 120              # minutes since it last did something for it to feel new again
+NOT_PASTIMES = {"idle", "rest", "eat", "mailbox", "stash"}   # needs, not hobbies: never dull or fresh
+
 SKILLS = ["farming", "foraging", "building", "art", "research"]
 # Which interest makes which activity more attractive.
 ACTIVITY_INTEREST = {"farm": "farming", "forage": "foraging", "gather": "foraging", "explore": "exploring",
@@ -90,19 +116,32 @@ def fresh_state():
         "want_to_read": None,                      # a topic the brain asked for
         "skills": {k: 0.0 for k in SKILLS},         # experience points; level = sqrt(xp / 10)
         "interests": {},                           # topic -> 0..1, condensed each night
-        "stats": {"today": {}},                    # activity -> times done today
+        "stats": fresh_stats(),                    # today: what it did, for how long, how it felt
         "history": [],                             # [{"day", "stats"}] last 7 days, for habits
         "daily": {"day": None},                    # per-day counters: creations, reads, requests, builds
         "requests": [],                            # [{"item","qty","reason","day","status"}]
         "project": None,                           # recipe name it's working towards
         "knowledge": [],                           # findings from its own research
         "form": identity.fresh_form(),             # how it imagines itself (notes, descriptions)
+        "boredom": 0.0,                            # 0..1, builds with repetition (see begin())
+        "familiar": {},                            # activity -> recent minutes (fades, half-life above)
+        "last_did": {},                            # activity -> when it last started it
+        "reactions": [],                           # the last few [activity, fresh/dull/comfort]
     }
+
+
+def fresh_stats():
+    return {"today": {},       # activity -> times started (also "pockets full" etc., see crafting.needs)
+            "minutes": {},     # activity -> minutes spent on it today
+            "feel": {},        # activity -> sum of (how it felt, -1..1) x minutes
+            "dull": {}}        # activity -> times it found it dull today
 
 
 class Mind:
     def __init__(self, state=None):
         self.s = state or fresh_state()
+        self.payoff = 1.0            # how much the current activity's pleasures count (begin/enjoy)
+        self.spending = None         # the activity time is going to right now (spend)
 
     # ---------- persistence ----------
     @classmethod
@@ -113,6 +152,7 @@ class Mind:
                     state = json.load(f)
                 base = fresh_state()
                 base.update(state)            # tolerate fields added in later versions
+                base["stats"] = {**fresh_stats(), **base["stats"]}
                 if "memories" in state and not base["core_memories"]:   # from v0.1
                     base["core_memories"] = [{"text": m["text"], "day": None}
                                              for m in state["memories"] if m.get("importance", 0) >= 0.5][-10:]
@@ -149,7 +189,101 @@ class Mind:
         topic = ACTIVITY_INTEREST.get(activity)
         if topic:
             w *= 0.75 + 1.5 * self.interest(topic)      # what it's into, it does more of
+            w *= max(0.4, min(1.5, 1 + 0.5 * self.likes(topic)))   # and what it's gone off, less
+        if activity not in NOT_PASTIMES:                # bored: dull things repel, fresh ones pull
+            b, share = self.s["boredom"], self.recent_share(activity)
+            w *= max(0.2, 1 - max(0.0, share - 0.25) * 2 * (0.5 + b))
+            if self.is_dull(activity):
+                w *= 0.15                               # had enough of that for now
+            if self.familiar(activity) < 2:
+                w *= 1 + 0.8 * b
         return w
+
+    # ---------- repetition and novelty ----------
+    def familiar(self, activity):
+        return self.s["familiar"].get(activity, 0.0)
+
+    def recent_share(self, activity):
+        total = sum(v for k, v in self.s["familiar"].items() if k not in NOT_PASTIMES)
+        return self.familiar(activity) / total if total > 5 else 0.0
+
+    def is_dull(self, activity):
+        return (activity not in NOT_PASTIMES and self.familiar(activity) >= DULL_MINUTES
+                and self.recent_share(activity) >= DULL_SHARE)
+
+    def fond_of(self, activity):
+        topic = ACTIVITY_INTEREST.get(activity, activity)
+        return self.interest(topic) + self.likes(topic)
+
+    def feeling(self):
+        """How things feel right now, -1 (miserable) to 1 (lovely): the colour mood puts on whatever it's doing."""
+        m = self.mood
+        return clamp((m["happiness"] - 0.5) * 1.3 - (m["grumpiness"] - 0.5) * 0.9 - self.s["boredom"] * 0.4, -1, 1)
+
+    def enjoy(self, **changes):
+        """An activity's good effects on mood (happiness up, grumpiness down), scaled by how
+        fresh it is: x1.3 when new, less and less as it's repeated, x0.25 once it's dull.
+        Bad effects land in full. Other keys (energy...) are passed through unchanged."""
+        k = self.payoff
+        for key in ("happiness", "grumpiness"):
+            v = changes.get(key)
+            if v and (v > 0) == (key == "happiness"):
+                changes[key] = v * k
+        self.nudge(**changes)
+
+    def begin(self, activity, label=None):
+        """It starts something. Returns "fresh", "dull", "comfort" or None, and feels it.
+        Also sets self.payoff, how much this activity's pleasures count (see enjoy())."""
+        s = self.s
+        last = s["last_did"].get(activity)
+        s["last_did"][activity] = time.time()
+        self.payoff = 1.0
+        if activity in NOT_PASTIMES:
+            return None
+        self.payoff = max(0.3, 1 - self.recent_share(activity))       # habituation: repeats please less
+        label = label or activity
+        bored, fond = s["boredom"] > 0.45, self.fond_of(activity) > 0.35
+        if self.is_dull(activity):
+            over = min(1.0, 0.4 + (self.recent_share(activity) - DULL_SHARE) / (1 - DULL_SHARE))
+            cost = REPEAT_COST * FEEL_UNIT * over * (0.5 if fond else 1.0)   # it minds less with favourites
+            self.nudge(happiness=-cost, grumpiness=cost / 2)
+            s["boredom"] = clamp(s["boredom"] + 0.15 * over)
+            s["stats"]["dull"][activity] = s["stats"]["dull"].get(activity, 0) + 1
+            self.payoff = 0.25
+            return self._react(activity, "dull", f"{label} again... it's getting dull")
+        if last is None or time.time() - last > FRESH_GAP * 60:
+            gain = NOVELTY_GAIN * FEEL_UNIT * (1.5 if bored else 1.0)
+            self.nudge(happiness=gain, curiosity=gain / 2)
+            s["boredom"] = clamp(s["boredom"] - 0.25)
+            self.payoff = NOVELTY_GAIN
+            return self._react(activity, "fresh", f"something different: {label}" + (". Much better!" if bored else ""))
+        if bored and fond:
+            self.nudge(happiness=NOVELTY_GAIN * FEEL_UNIT)
+            s["boredom"] = clamp(s["boredom"] - 0.15)
+            self.payoff = NOVELTY_GAIN
+            return self._react(activity, "comfort", f"bored, but {label} always cheers me up")
+        return None
+
+    def _react(self, activity, kind, text):
+        r = self.s["reactions"]
+        if not any(a == activity and k == kind for a, k, *_ in r[-3:]):   # don't log the same feeling twice running
+            self.event(text)
+        self.s["reactions"] = (r + [[activity, kind]])[-4:]
+        return kind
+
+    def spend(self, activity, minutes):
+        """It spent `minutes` on `activity`, feeling however it feels right now."""
+        s, st = self.s, self.s["stats"]
+        self.spending = activity
+        s["familiar"][activity] = s["familiar"].get(activity, 0) + minutes
+        st["minutes"][activity] = st["minutes"].get(activity, 0) + minutes
+        feel = self.feeling()
+        if self.is_dull(activity):
+            feel -= 0.6                                  # the same thing again: a drag, whatever the mood
+        elif s["boredom"] > 0.45 and self.fond_of(activity) > 0.35:
+            feel += 0.3                                  # a favourite thing when bored: a treat
+        feel = clamp(feel, -1, 1)
+        st["feel"][activity] = st["feel"].get(activity, 0) + feel * minutes
 
     # ---------- growth: interests, skills, habits ----------
     def interest(self, topic):
@@ -195,9 +329,15 @@ class Mind:
         return [r for r in self.s["requests"] if r["status"] == "open"]
 
     def nudge(self, **changes):
+        """Soft limits: a push counts less the nearer that feeling already is to its end
+        (full at 0.5, a fifth at 0.9), so moods keep moving instead of pinning at 0 or 1.
+        Energy is a plain tank and isn't softened."""
         for k, v in changes.items():
             if k in MOOD_KEYS:
-                self.mood[k] = clamp(self.mood[k] + v)
+                x = self.mood[k]
+                if k != "energy":
+                    v *= min(1.0, 2 * ((1 - x) if v > 0 else x))
+                self.mood[k] = clamp(x + v)
 
     def event(self, text, journal_kind=None):
         """Something happened. Raw material for tonight's memory condensation."""
@@ -238,6 +378,17 @@ class Mind:
             m["happiness"] += 0.002 * dt
         m["silliness"] += random.uniform(-0.004, 0.004) * dt
         m["curiosity"] += random.uniform(-0.004, 0.004) * dt
+        fade = 0.5 ** (dt / FAMILIAR_HALF_LIFE)
+        fam = self.s["familiar"]
+        for k in list(fam):
+            fam[k] *= fade
+            if fam[k] < 0.05 and k != self.spending:     # forgotten (but not what it's in the middle of)
+                del fam[k]
+        b = self.s["boredom"]
+        if b:
+            m["happiness"] -= 0.0015 * b * dt          # boredom weighs on it...
+            m["curiosity"] += 0.0015 * b * dt          # ...and makes it restless for something new
+            self.s["boredom"] = round(max(0.0, b - (0.01 if asleep else 0.003) * dt), 4)
         self.clamp()
 
     def clamp(self):
@@ -254,7 +405,13 @@ class Mind:
                     self.mood[k] += max(-max_shift, min(max_shift, float(v)))
         op = d.get("opinion")
         if isinstance(op, dict) and op.get("thing"):
-            self.add_opinion(str(op["thing"]), op.get("feeling", "like"), op.get("strength", 0.3))
+            try:
+                strength = clamp(float(op.get("strength", 0.3)))
+            except (TypeError, ValueError):
+                strength = 0.3
+            dislike = op.get("feeling") == "dislike"
+            strength *= 1 + 0.6 * self.feeling() * (-1 if dislike else 1)   # warmer when happy, harsher when cross
+            self.add_opinion(str(op["thing"]), "dislike" if dislike else "like", clamp(strength))
         mem = d.get("memory")
         if isinstance(mem, str) and mem.strip():
             self.event(mem.strip())
@@ -298,7 +455,18 @@ class Mind:
         if m["happiness"] > 0.7: w.append("delighted")
         elif m["happiness"] < 0.3: w.append("glum")
         if m["curiosity"] > 0.65: w.append("very curious")
+        b = self.s.get("boredom", 0)
+        if b > 0.65: w.append("really bored")
+        elif b > 0.4: w.append("a bit bored")
         return ", ".join(w) or "fairly neutral"
+
+    def feelings_line(self):
+        """What it's made of its recent activities, for the prompts."""
+        words = {"fresh": "felt fresh", "dull": "is getting dull", "comfort": "cheered you up when bored"}
+        seen = {}
+        for a, k, *_ in self.s["reactions"]:
+            seen[a] = k
+        return "; ".join(f"{a} {words[k]}" for a, k in seen.items()) or "nothing stands out"
 
     def describe(self, world_line="", include_today=6):
         s = self.s
@@ -314,6 +482,7 @@ class Mind:
             f"{identity.describe_body(identity.form(s))}\n"
             f"Quirks: {quirks or 'none'}. Traits: {', '.join(s['traits'][-6:]) or 'none yet'}.\n"
             f"Mood now: {self.mood_words()} {json.dumps(r(s['mood']))}\n"
+            f"Lately: {self.feelings_line()}.\n"
             f"Likes: {top(s['likes'])}. Dislikes: {top(s['dislikes'])}.\n"
             f"Interests: {top(s['interests'])}. Skills: "
             f"{', '.join(f'{k} {self.level(k)}' for k in SKILLS)}.\n"

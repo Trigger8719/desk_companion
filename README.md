@@ -64,11 +64,32 @@ It changes a lot over time, and mostly from what it actually does:
   Building level unlocks recipes; art and research levels make its creations bigger.
 - **Interests** (activities like building or reading, and subjects like bees or the moon)
   make it choose those things more. Every night they're condensed: old ones fade 15%,
-  whatever the day was spent on grows, and the sleep model adds what the day sparked.
-- **Habits become quirks.** If something is one of its top two activities on 3 of the last
-  5 days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming
+  what the day was spent on moves the way it *felt* (see below), and the sleep model adds
+  what the day sparked.
+- **Habits become quirks.** If something is one of its top two activities (by time spent)
+  on 3 of the last 5 days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming
   → `green_thumb`...). A quirk whose activity it skips 4 days out of 5 fades away.
   The weekend dream can still add or remove quirks on top of that.
+
+## Getting bored, and how things feel
+
+- **Doing the same thing over and over gets dull.** Once one activity has taken up a big
+  share of its recent time (40% of roughly the last hour, at least 15 minutes) it finds it
+  dull: happiness drops, boredom builds (`~` over its head) and it goes looking for
+  something else. **Something it hasn't done for 2 hours feels fresh** (`!`): a happiness
+  boost, and boredom eases. The penalty is 2× the boost (`REPEAT_COST` 2.0 vs
+  `NOVELTY_GAIN` 1.3 in `mind.py`), because losses loom larger than gains, as they do for
+  people (loss aversion). An activity's own pleasures (sitting by the pond, a dance) also
+  count for less each time it repeats, ×1.3 when fresh down to ×0.25 once dull.
+- **When it's bored, its favourite things cheer it up** (`♪`) instead of wearing it down.
+- **Mood colours what it learns.** How it felt while doing something (its mood at the time,
+  and whether that thing had got dull) is added up through the day. At night, enjoyed
+  activities grow as interests and can become likes; dull or miserable ones fade and can
+  sour into dislikes, however long it spent on them. Opinions it forms are warmer in a good
+  mood and harsher in a bad one, and the AI is told to let mood colour its thoughts. The
+  sleep model sees how each activity felt, so the diary does too.
+- Moods have soft limits: a push counts for less the closer that feeling already is to its
+  top or bottom, so moods keep moving instead of pinning at 0 or 1.
 
 ## What it is becoming
 

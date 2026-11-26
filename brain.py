@@ -437,8 +437,10 @@ class OfflineBrain:
                "thought": f"Hmm. {t}.", "mood_shift": {"curiosity": random.uniform(-0.05, 0.08)}}
         if random.random() < 0.3:
             out["say"] = f"Aaron! Have you considered {t}?"
-        if random.random() < 0.4:
-            out["opinion"] = {"thing": t, "feeling": random.choice(["like", "dislike"]), "strength": 0.4}
+        if random.random() < 0.4:      # roughly mood-congruent, like the real models are asked to be
+            low = any(w in system for w in ("glum", "cranky", "grumpy", "bored"))
+            out["opinion"] = {"thing": t, "feeling": "dislike" if random.random() < (0.7 if low else 0.3) else "like",
+                              "strength": 0.4}
         if random.random() < 0.5:
             out["plant"] = random.choice(["turnip", "carrot", "strawberry", "pumpkin", "sunflower"])
         if random.random() < 0.1:

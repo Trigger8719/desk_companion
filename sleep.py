@@ -18,7 +18,7 @@ from datetime import datetime
 
 import config
 import identity
-from mind import ACTIVITY_INTEREST, HABIT_QUIRKS, MOOD_KEYS, QUIRKS, MAX_QUIRKS, clamp
+from mind import ACTIVITY_INTEREST, HABIT_QUIRKS, MOOD_KEYS, QUIRKS, MAX_QUIRKS, clamp, fresh_stats
 
 NIGHTLY = """NIGHTLY SLEEP. You are a small creature asleep in your house after a day on your farm.
 Your mind is sorting out the day. Here is who you are and what happened.
@@ -31,7 +31,7 @@ Everything that happened today:
 Conversation with Aaron today:
 {chat}
 
-What you spent today doing (times): {stats}
+What you spent today doing, and how it felt: {stats}
 Your interests (0-1): {interests}
 
 Your current long-term memories, numbered:
@@ -52,7 +52,8 @@ Respond with ONLY a JSON object:
   "add_trait": a short new trait you've grown (e.g. "suspicious of carrots") or null
   "remove_trait": an existing trait you've grown out of, or null
   "interests": {{"topic": change}} for up to 5 topics, each change between -0.3 and 0.3.
-               Grow what today fed, let go of what it didn't, add new topics today sparked.
+               Grow what today fed and what you enjoyed, let go of what felt dull or
+               miserable (however long you spent on it), add new topics today sparked.
                Topics can be activities (farming, building, art, research, reading, exploring)
                or subjects (bees, the moon, pumpkins...).
   "self_story": who you are now, 2-3 sentences in first person
@@ -143,8 +144,12 @@ def nightly_job(mind, day_iso):
     today = "\n".join(f"- {datetime.fromtimestamp(e['t']):%H:%M} {e['text']}" for e in s["today"]) or "- a quiet day"
     chat = "\n".join(f"{'Aaron' if c['role'] == 'user' else 'Me'}: {c['content']}" for c in s["chat"][-8:]) or "(none)"
     core = "\n".join(f"{i}. {m['text']}" for i, m in enumerate(s["core_memories"])) or "(none yet)"
-    stats = dict(s["stats"]["today"])
-    stats_txt = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda kv: -kv[1])) or "nothing much"
+    st = s["stats"]
+    minutes = {k: round(v) for k, v in st["minutes"].items() if v >= 1}
+    feel = {k: st["feel"].get(k, 0) / max(1e-6, st["minutes"][k]) for k in minutes}
+    dull = dict(st["dull"])
+    stats_txt = "; ".join(f"{k} {v} min ({_felt(feel[k], dull.get(k, 0))})"
+                          for k, v in sorted(minutes.items(), key=lambda kv: -kv[1])) or "nothing much"
     interests = ", ".join(f"{k} {v:.2f}" for k, v in sorted(s["interests"].items(), key=lambda kv: -kv[1])) or "none yet"
     form = identity.form(s)
     prompt = NIGHTLY.format(self=mind.describe(include_today=0), today=today[-5000:], chat=chat[-2000:],
@@ -170,8 +175,8 @@ def nightly_job(mind, day_iso):
         if isinstance(d.get("tomorrow_wish"), str):
             s["tomorrow_wish"] = d["tomorrow_wish"].strip()[:120]
         s["diary"] = (s["diary"] + [{"day": day_iso, "text": diary}])[-10:]
-        changes = _evolve_interests(mind, stats, d.get("interests"))
-        changes += _habit_quirks(mind, day_iso, stats)
+        changes = _evolve_interests(mind, minutes, feel, d.get("interests"))
+        changes += _habit_quirks(mind, day_iso, minutes)
         look = identity.add_note(form, d.get("appearance"), day_iso)
         if changes:
             mind.journal("grew", "; ".join(changes))
@@ -184,7 +189,7 @@ def nightly_job(mind, day_iso):
                    f"Wish for tomorrow: {s['tomorrow_wish']}\n"
                    + (f"\nHow I think I should look: {look}\n" if look else ""))
         s["today"], s["chat"] = [], s["chat"][-4:]
-        s["stats"]["today"] = {}
+        s["stats"] = fresh_stats()
         s["last_sleep_day"] = day_iso
         mind.journal("slept", diary)
         return diary + ("\n\nOvernight: " + "; ".join(changes) if changes else "")
@@ -317,29 +322,48 @@ def _apply_traits(s, d):
         s["traits"] = (s["traits"] + [add.strip()[:60]])[-10:]
 
 
-def _evolve_interests(mind, stats, ai_changes):
-    """Interests are condensed every night: old ones fade, what the day was spent on grows,
-    and the deep model adds what the day sparked. They steer what it chooses to do."""
+def _felt(avg, dull=0):
+    word = ("loved it" if avg > 0.35 else "enjoyed it" if avg > 0.1 else "it was fine" if avg > -0.1
+            else "not much fun" if avg > -0.35 else "miserable")
+    return word + (", got bored of it" if dull >= 2 else "")
+
+
+def _evolve_interests(mind, minutes, feel, ai_changes):
+    """Interests are condensed every night: old ones fade, and what the day was spent on
+    moves the way it felt: enjoyed things grow, dull or miserable ones shrink and can
+    sour into dislikes (strongly felt ones become likes). The deep model adds what the
+    day sparked. They steer what it chooses to do."""
     s = mind.s
     before = {k for k, v in s["interests"].items() if v >= 0.25}
+    soured, warmed = [], []
     for k in list(s["interests"]):
         mind.add_interest(k, -s["interests"][k] * 0.15)          # fade
-    total = sum(v for k, v in stats.items() if k in ACTIVITY_INTEREST) or 1
-    for act, n in stats.items():
+    total = sum(v for k, v in minutes.items() if k in ACTIVITY_INTEREST) or 1
+    for act, n in minutes.items():
         topic = ACTIVITY_INTEREST.get(act)
-        if topic:
-            mind.add_interest(topic, 0.3 * n / total)
+        if not topic:
+            continue
+        avg = feel.get(act, 0)
+        mind.add_interest(topic, 0.5 * n / total * (0.25 + avg))   # neutral grows a little, glum shrinks
+        if n >= 20 and avg < -0.3:
+            mind.add_opinion(topic, "dislike", min(1.0, -avg))
+            soured.append(topic)
+        elif n >= 20 and avg > 0.45:
+            mind.add_opinion(topic, "like", avg * 0.6)
+            warmed.append(topic)
     if isinstance(ai_changes, dict):
         for topic, v in list(ai_changes.items())[:5]:
             mind.add_interest(str(topic), _num(v, 0.3))
     after = {k for k, v in s["interests"].items() if v >= 0.25}
     out = [f"now into {k}" for k in sorted(after - before)] + [f"lost interest in {k}" for k in sorted(before - after)]
+    out += [f"went off {k}" for k in soured] + [f"really enjoyed {k}" for k in warmed]
     return out
 
 
 def _habit_quirks(mind, day_iso, stats):
-    """Habits become quirks: an activity among its top two on 3 of the last 5 days earns
-    the matching quirk; a quirk whose activity it hasn't done for 4 of 5 days fades."""
+    """Habits become quirks: an activity among its top two (by minutes spent) on 3 of the
+    last 5 days earns the matching quirk; a quirk whose activity it hasn't done for 4 of 5
+    days fades."""
     s = mind.s
     s["history"] = (s["history"] + [{"day": day_iso, "stats": stats}])[-7:]
     recent = s["history"][-5:]
@@ -350,7 +374,7 @@ def _habit_quirks(mind, day_iso, stats):
         grouped = {}
         for k, v in h["stats"].items():
             grouped[family.get(k, k)] = grouped.get(family.get(k, k), 0) + v
-        acts = sorted(((v, k) for k, v in grouped.items() if v >= 2), reverse=True)[:2]
+        acts = sorted(((v, k) for k, v in grouped.items() if v >= 10), reverse=True)[:2]   # minutes
         tops.append({k for _, k in acts})
     totals = {}
     for h in recent:
@@ -369,7 +393,7 @@ def _habit_quirks(mind, day_iso, stats):
     if len(recent) >= 5:
         for quirk in list(s["quirks"]):
             act = next((a for a, q in HABIT_QUIRKS.items() if q == quirk), None)
-            if act and sum(1 for h in recent if not h["stats"].get(act)) >= 4:
+            if act and sum(1 for h in recent if h["stats"].get(act, 0) < 3) >= 4:   # under 3 min = skipped
                 s["quirks"].remove(quirk)
                 changes.append(f"lost quirk {quirk}")
                 break
