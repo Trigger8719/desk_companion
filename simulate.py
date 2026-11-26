@@ -7,21 +7,38 @@ a minute at a time. Your real creature is never touched: everything is saved in 
 temporary folder, printed at the end, so you can read its diary, creations and call log.
 
 After each night's sleep it prints a line for that day: what it did most, skill levels,
-quirks, top interests, builds, requests, creations and mood. Problems (errors, bad
-replies) are listed at the end.
+quirks, top interests, builds, requests, creations, mood and temperament (its baseline
+personality). At the end: how its temperament moved over the run, checks against the
+balance targets below, and any problems (errors, bad replies).
 
   --simulate N       how many days (calendar days, so 7 = one week with a weekend dream)
   --sim-from-save    start from a copy of your current creature instead of a new hatchling
-  --attentive        pretend you're around: pats now and then, a chat a day, requests granted
+  --you WHAT         what you do, as it lives:
+                       away       nothing at all (the default)
+                       requests   on most workdays you drop in much of what it asked for (each
+                                  request 70% likely), and sometimes don't; no pats or chats
+                       attentive  pats now and then, a chat a day, every request granted
   --seed N           repeat the same run more or less exactly
   --sim-dir PATH     where to keep the simulated life (default: a new temporary folder)
+  --compare          run three lives at once (seed away, seed+1 away, seed with --you requests)
+                     and check the targets that need more than one creature
+
+Balance targets (see TARGETS): over a run, no trait of its temperament sits at 0.95+ or
+0.05- for more than 3 nights; a typical day's happiness swings by at least 0.25; two
+creatures from different seeds end up different (temperaments 0.25+ apart in total, and
+not the same quirks); a creature whose requests are all ignored ends up grumpier (0.1+ on
+average while awake) than one whose requests you mostly grant. 28 days (four weeks) is the usual test.
 
 The offline brain's thoughts are canned and silly, so this checks behaviour and pacing
 (does it level up, form quirks, build things, ask for parts), not personality.
 """
 
+import json
 import random
 import shutil
+import statistics
+import subprocess
+import sys
 import tempfile
 import time
 import traceback
@@ -31,7 +48,15 @@ from pathlib import Path
 import config
 from world import Clock
 
-_feel, _dull, _range = {}, {}, {}   # _range: day -> {mood key: [low, high]} while awake   # day -> per-activity feelings and dull counts, noted just before it sleeps
+# Noted as it lives: day -> per-activity feelings and dull counts (just before it sleeps),
+# day -> {mood key: (low, high)} and day -> {mood key: [sum, samples]} while awake,
+# and [(day, temperament)] after each night's sleep.
+_feel, _dull, _range, _mean, _temper = {}, {}, {}, {}, []
+TRAITS = ["happiness", "grumpiness", "silliness", "curiosity"]      # temperament minus energy
+TARGETS = {"pinned_nights": 3, "pinned_edge": 0.05, "happiness_swing": 0.25,
+           "distinct": 0.25, "ignored_grumpier": 0.1}
+YOU = ("away", "requests", "attentive")
+GRANT_CHANCE = 0.7           # with --you requests: how likely each open request is to be granted
 DAY_STEP = 0.25      # seconds of pretend time per update while it's up and about
 NIGHT_STEP = 60.0    # while it's asleep and nothing is waiting on the brain
 
@@ -75,6 +100,7 @@ def _row(life, day_iso):
     rng = _range.get(day_iso, {})
     mood = "  ".join(f"{k[:5]} {lo:.1f}-{hi:.1f}" for k, (lo, hi) in rng.items())
     dull = _dull.get(day_iso, {})
+    temper = "  ".join(f"{k[:5]} {s['temperament'][k]:.2f}" for k in TRAITS)
     day = datetime.fromisoformat(day_iso)
     return (f"\n{day:%a %d %b}  (workday {s['workdays_lived']})\n"
             f"  time:      {top}   (minutes, how it felt -1..1)\n"
@@ -85,10 +111,105 @@ def _row(life, day_iso):
             f"  built:     {', '.join(made) or 'nothing'}" + (f"   project: {s['project']}" if s.get("project") else "") + "\n"
             f"  requests:  {', '.join(f'{n} {k}' for k, n in reqs.items()) or 'none'}   "
             f"creations: {len(s['creations'])}   books read: {len(s['reading'])}   crops: {len(w.get('crops', []))}\n"
-            f"  mood:      {mood}   (lowest-highest while awake)")
+            f"  mood:      {mood}   (lowest-highest while awake)\n"
+            f"  temper:    {temper}   (its baseline personality)")
 
 
-def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
+def _summary(life, you, seed):
+    """The run's personality numbers, for the end-of-run report and --compare."""
+    s = life.mind.s
+    edge = TARGETS["pinned_edge"]
+    pinned = {k: sum(1 for _, t in _temper if t[k] >= 1 - edge or t[k] <= edge) for k in TRAITS}
+    workdays = [d for d in _range if "happiness" in _range[d]]
+    swings = [_range[d]["happiness"][1] - _range[d]["happiness"][0] for d in workdays]
+    grump = [_mean[d]["grumpiness"][0] / _mean[d]["grumpiness"][1] for d in _mean]
+    return {"name": s["name"], "seed": seed, "you": you, "workdays": s["workdays_lived"],
+            "temperament": {k: s["temperament"][k] for k in TRAITS},
+            "first_temperament": dict(_temper[0][1]) if _temper else None,
+            "nightly": [[d, t] for d, t in _temper], "quirks": sorted(s["quirks"]),
+            "pinned_nights": pinned, "happiness_swing": statistics.median(swings) if swings else 0.0,
+            "grumpiness_awake": statistics.mean(grump) if grump else 0.0}
+
+
+def _mark(ok):
+    return "ok  " if ok else "MISS"
+
+
+def _print_summary(sm):
+    if not sm["nightly"]:
+        return
+    first, last = sm["first_temperament"], sm["nightly"][-1][1]
+    print("\nTemperament over the run (first night -> last, lowest-highest):")
+    for k in TRAITS:
+        vals = [t[k] for _, t in sm["nightly"]]
+        print(f"  {k:<11} {first[k]:.2f} -> {last[k]:.2f}   ({min(vals):.2f}-{max(vals):.2f})"
+              + (f"   at the edge {sm['pinned_nights'][k]} nights" if sm["pinned_nights"][k] else ""))
+    worst = max(sm["pinned_nights"].values())
+    print("Balance targets (this creature):\n"
+          f"  {_mark(worst <= TARGETS['pinned_nights'])} no trait at the edge for more than "
+          f"{TARGETS['pinned_nights']} nights (worst: {worst})\n"
+          f"  {_mark(sm['happiness_swing'] >= TARGETS['happiness_swing'])} a typical day's happiness swings "
+          f"{TARGETS['happiness_swing']}+ (median {sm['happiness_swing']:.2f})")
+
+
+def compare(days=28, seed=1):
+    """Three lives side by side, each in its own process (the pretend clock is per process)."""
+    root = Path(tempfile.mkdtemp(prefix="desk_companion_compare_"))
+    runs = [("ignored", seed, "away"), ("ignored, other seed", seed + 1, "away"), ("requests granted", seed, "requests")]
+    print(f"Simulating {days} days three times at once: {', '.join(f'{n} (seed {s})' for n, s, _ in runs)}.\n"
+          f"Each life and its full report are kept in {root}")
+    began, procs = time.perf_counter(), []
+    for i, (label, s, you) in enumerate(runs):
+        cmd = [sys.executable, str(config.BASE_DIR / "main.py"), "--simulate", str(days), "--seed", str(s),
+               "--you", you, "--sim-dir", str(root / f"run{i}"), "--sim-summary", str(root / f"run{i}.json")]
+        out = open(root / f"run{i}.txt", "w")
+        procs.append((subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT), out))
+    for proc, out in procs:
+        proc.wait()
+        out.close()
+    results = []
+    for i, (label, s, you) in enumerate(runs):
+        try:
+            results.append((label, json.loads((root / f"run{i}.json").read_text())))
+        except (OSError, ValueError):
+            print(f"  {label}: didn't finish; see {root / f'run{i}.txt'}")
+            return False
+
+    print(f"\nAfter {days} days ({time.perf_counter() - began:.0f}s):")
+    print(f"  {'':<18} " + " ".join(f"{k[:5]:>5}" for k in TRAITS) + "   grumpy  swing  quirks")
+    for label, sm in results:
+        print(f"  {label:<18} " + " ".join(f"{sm['temperament'][k]:5.2f}" for k in TRAITS)
+              + f"   {sm['grumpiness_awake']:6.2f}  {sm['happiness_swing']:5.2f}  {', '.join(sm['quirks']) or 'none'}")
+    print("  (temperament at the end; grumpy = average grumpiness while awake; swing = typical day's happiness range)")
+
+    (_, a), (_, b), (_, near) = results
+    distance = sum(abs(a["temperament"][k] - b["temperament"][k]) for k in TRAITS)
+    checks = []
+    for label, sm in results:
+        worst = max(sm["pinned_nights"].values())
+        stuck = [k for k, n in sm["pinned_nights"].items() if n > TARGETS["pinned_nights"]]
+        checks.append((worst <= TARGETS["pinned_nights"],
+                       f"{label}: no trait at the edge for more than {TARGETS['pinned_nights']} nights"
+                       + (f" (stuck: {', '.join(stuck)})" if stuck else "")))
+        checks.append((sm["happiness_swing"] >= TARGETS["happiness_swing"],
+                       f"{label}: typical day's happiness swings {TARGETS['happiness_swing']}+ "
+                       f"(median {sm['happiness_swing']:.2f})"))
+    checks.append((distance >= TARGETS["distinct"] and a["quirks"] != b["quirks"],
+                   f"two seeds end up different: temperaments {distance:.2f} apart (want {TARGETS['distinct']}+)"
+                   + (", same quirks" if a["quirks"] == b["quirks"] else ", different quirks")))
+    lonelier = a["grumpiness_awake"] - near["grumpiness_awake"]
+    checks.append((lonelier >= TARGETS["ignored_grumpier"],
+                   f"ignored, it's grumpier than when its requests are granted: by {lonelier:+.2f} "
+                   f"(want +{TARGETS['ignored_grumpier']})"))
+    print("\nBalance targets:")
+    for ok, text in checks:
+        print(f"  {_mark(ok)} {text}")
+    passed = sum(ok for ok, _ in checks)
+    print(f"{passed} of {len(checks)} met.")
+    return passed == len(checks)
+
+
+def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_path=None):
     if seed is not None:
         random.seed(seed)
     root = Path(sim_dir) if sim_dir else Path(tempfile.mkdtemp(prefix="desk_companion_sim_"))
@@ -122,9 +243,10 @@ def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
     end = (start + timedelta(days=days)).timestamp()
     print(f"Simulating {days} days from {start:%a %d %b %H:%M}"
           + (" with your current creature" if from_save else " with a new hatchling")
-          + (", you around" if attentive else "") + f".\nLife kept in {root}")
+          + {"away": ", you away", "requests": ", you granting most requests",
+             "attentive": ", you around a lot"}[you] + f".\nLife kept in {root}")
     seen_sleep, seen_dreams = life.mind.s["last_sleep_day"], len(life.mind.s["dreams"])
-    last_hour, began = None, real_clock()
+    last_hour, visit_day, began = None, None, real_clock()
     try:
         while pretend.t < end:
             resting = (not life.awake_time() and life.body.asleep_for_night
@@ -137,10 +259,20 @@ def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
             now = datetime.fromtimestamp(pretend.t)
             if life.awake_time() and not life.body.asleep_for_night:
                 r = _range.setdefault(now.date().isoformat(), {})
+                m = _mean.setdefault(now.date().isoformat(), {})
                 for k, v in list(life.mind.mood.items()) + [("boredom", life.mind.s["boredom"])]:
                     lo, hi = r.get(k, (v, v))
                     r[k] = (min(lo, v), max(hi, v))
-            if attentive and life.awake_time() and now.hour != last_hour:
+                    acc = m.setdefault(k, [0.0, 0])
+                    acc[0] += v
+                    acc[1] += 1
+            if you == "requests" and life.awake_time() and visit_day != now.date():
+                if random.random() < DAY_STEP / 3600 / 6:     # sometime in the day, about once
+                    visit_day = now.date()
+                    for r in life.mind.open_requests():
+                        if random.random() < GRANT_CHANCE:
+                            life.gift(r["item"], r["qty"])
+            if you == "attentive" and life.awake_time() and now.hour != last_hour:
                 last_hour = now.hour
                 if random.random() < 0.4:
                     life.pat()
@@ -161,6 +293,7 @@ def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
                 print(f"\n  ~ weekend dream: {s['dreams'][-1].get('title')}   quirks now: {', '.join(s['quirks'])}")
             if s["last_sleep_day"] != seen_sleep and s["last_sleep_day"]:
                 seen_sleep = s["last_sleep_day"]
+                _temper.append((seen_sleep, {k: s["temperament"][k] for k in TRAITS}))
                 print(_row(life, seen_sleep))
     except KeyboardInterrupt:
         print("\nStopped early.")
@@ -173,6 +306,10 @@ def run(days=7, from_save=False, attentive=False, seed=None, sim_dir=None):
     print(f"\n{s['name']} after {days} days: {s['workdays_lived']} workdays, {len(s['creations'])} creations, "
           f"{len(s['diary'])} diary entries, {len(s['dreams'])} dreams.  "
           f"Took {real_clock() - began:.0f}s.")
+    sm = _summary(life, you, seed)
+    _print_summary(sm)
+    if summary_path:
+        Path(summary_path).write_text(json.dumps(sm, indent=1))
     print("Problems:\n  " + "\n  ".join(problems) if problems else "No problems.")
     print(f"Its diary, creations and call log are in {root}")
     return not problems

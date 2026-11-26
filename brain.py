@@ -384,6 +384,13 @@ class OfflineBrain:
         log_call(role, "offline", payload, parsed=out, secs=self.delay)
         return out
 
+    @staticmethod
+    def _nudge(size):
+        """A small random personality nudge, either way: always pushing one trait would
+        make every simulated creature drift the same way, which real models don't."""
+        keys = random.sample(["happiness", "grumpiness", "silliness", "curiosity"], random.randint(1, 2))
+        return {k: round(random.uniform(-size, size), 3) for k in keys}
+
     def _fake(self, system):
         time.sleep(self.delay)
         t = random.choice(self.THINGS)
@@ -393,7 +400,7 @@ class OfflineBrain:
         if "NIGHTLY" in system:
             return {"diary": f"Today I mostly thought about {t}. It was a day.",
                     "core_memories": [f"The day I spent thinking about {t}"],
-                    "drop_memories": [], "temperament_nudge": {"curiosity": 0.05},
+                    "drop_memories": [], "temperament_nudge": self._nudge(0.05),
                     "add_trait": f"slightly obsessed with {t}", "remove_trait": None,
                     "self_story": f"I am a small creature who lives on a farm and thinks about {t}.",
                     "tomorrow_wish": f"find more {t}",
@@ -413,7 +420,7 @@ class OfflineBrain:
                     "dream": f"I dreamt the {t} grew legs and sang to me under a purple moon."}
         if "EVOLVE" in system:
             return {"add_quirk": random.choice(["artist", "wanderer", "green_thumb"]), "remove_quirk": None,
-                    "new_obsession": t, "temperament_nudge": {"silliness": 0.1},
+                    "new_obsession": t, "temperament_nudge": self._nudge(0.1),
                     "add_trait": f"dreams about {t}",
                     "self_story": f"After a long dream I woke up caring a lot about {t}.",
                     "monday_greeting": f"I had the strangest dream about {t}!",

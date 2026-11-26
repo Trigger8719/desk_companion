@@ -9,6 +9,7 @@
     python3 main.py --feed          fetch today's new books from Wikipedia now (see feed.py)
     python3 main.py --reset         put this creature away in archive/ so a new one hatches (see reset.py)
     python3 main.py --simulate 7    fast-forward a week offline, no window, and report (see simulate.py)
+    python3 main.py --simulate 28 --compare   three month-long lives, checked against the balance targets
 
 Controls: tap the creature to pat it, tap the mailbox (or Gift) to leave a present or
 grant one of its requests, drag things it has built or made to move them, Chat / Enter
@@ -52,9 +53,12 @@ def main():
     ap.add_argument("--keep-look", action="store_true", help="with --reset: keep your appearance.json drawing")
     ap.add_argument("--simulate", type=int, metavar="DAYS", help="fast-forward DAYS days offline, no window")
     ap.add_argument("--sim-from-save", action="store_true", help="simulate a copy of your current creature")
-    ap.add_argument("--attentive", action="store_true", help="in the simulation, pat, chat and grant requests")
+    ap.add_argument("--you", choices=("away", "requests", "attentive"), default="away",
+                    help="in the simulation: do nothing, grant most requests most days, or pat/chat/grant all")
+    ap.add_argument("--compare", action="store_true", help="with --simulate: three lives side by side, checked against the balance targets")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--sim-dir")
+    ap.add_argument("--sim-summary", help=argparse.SUPPRESS)   # used by --compare
     ap.add_argument("--frames", type=int, default=0, help=argparse.SUPPRESS)  # headless testing
     args = ap.parse_args()
 
@@ -64,8 +68,10 @@ def main():
         return
     if args.simulate:
         import simulate
-        ok = simulate.run(args.simulate, from_save=args.sim_from_save, attentive=args.attentive,
-                          seed=args.seed, sim_dir=args.sim_dir)
+        if args.compare:
+            sys.exit(0 if simulate.compare(args.simulate, seed=args.seed or 1) else 1)
+        ok = simulate.run(args.simulate, from_save=args.sim_from_save, you=args.you,
+                          seed=args.seed, sim_dir=args.sim_dir, summary_path=args.sim_summary)
         sys.exit(0 if ok else 1)
 
     if args.feed:

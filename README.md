@@ -262,14 +262,23 @@ one back, quit and move its archived folders back.
 
 ```bash
 python3 main.py --simulate 7               # a week, from a new hatchling
-python3 main.py --simulate 7 --attentive   # ...with you patting it, chatting and granting requests
+python3 main.py --simulate 7 --you requests   # ...with you dropping in most of what it asks for, most days
+python3 main.py --simulate 7 --you attentive  # ...or patting it, chatting and granting everything
 python3 main.py --simulate 3 --sim-from-save   # a copy of your current creature
+python3 main.py --simulate 28 --compare    # three month-long lives, checked against the balance targets
 ```
 
 This runs the real body, mind, schedule, sleep and weekend dream with the offline brain on
 a pretend clock, with no window and no API calls, at about 15 seconds per workday. After
 each night it prints what it did most, skill levels, quirks, interests, builds, requests,
-creations and mood, then lists any errors. Your real creature is never touched; the
+creations, mood and temperament (its baseline personality), then how its temperament
+moved over the run and any errors.
+
+`--compare` checks long-term balance: it runs three lives at once (one seed alone, another
+seed alone, the first seed with you granting most of its requests) and checks the targets:
+no trait stuck at the very top or bottom for more than 3 nights, a typical day's happiness
+swinging by 0.25 or more, two creatures ending up different, and a creature whose requests
+are ignored ending up grumpier than one whose requests are mostly granted. Four weeks takes about 10 minutes; each life's full report is kept. Your real creature is never touched; the
 simulated life is kept in a temporary folder (or `--sim-dir`) so you can read its diary
 and call log. `--seed 3` repeats a run more or less exactly. The offline brain's thoughts
 are canned, so this checks behaviour and pacing, not personality.
