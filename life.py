@@ -120,7 +120,7 @@ class Job:
 
 
 class Life:
-    def __init__(self, brain, clock, always_awake=False):
+    def __init__(self, brain, clock, always_awake=False, threaded=True):
         self.brain, self.clock = brain, clock
         self.always_awake = always_awake
         self.world = World.load()
@@ -136,18 +136,26 @@ class Life:
         self.last_save = time.time()
         self.wake_pending = False
         self.latest_creation = None
-        threading.Thread(target=self._worker, daemon=True).start()
+        if threaded:
+            threading.Thread(target=self._worker, daemon=True).start()
         self._boot()
 
     # ---------- worker thread ----------
     def _worker(self):
         while True:
-            job = self.jobs.get()
-            try:
-                result = job.work(self.brain)
-                self.results.put((job, result, None))
-            except Exception as e:    # BrainError or anything unexpected
-                self.results.put((job, None, e))
+            self._run_job(self.jobs.get())
+
+    def _run_job(self, job):
+        try:
+            result = job.work(self.brain)
+            self.results.put((job, result, None))
+        except Exception as e:    # BrainError or anything unexpected
+            self.results.put((job, None, e))
+
+    def run_jobs(self):
+        """Without the worker thread (threaded=False, for the simulation): do waiting AI jobs now."""
+        while not self.jobs.empty():
+            self._run_job(self.jobs.get())
 
     def submit(self, job, status=""):
         if job.name in self.busy:

@@ -27,6 +27,8 @@ keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
 | `--offline` | fake brain, no API calls, no budget used |
 | `--speed 60` | fast-forward time (1 min = 1 hour); pair with `--offline` |
 | `--feed` | fetch today's new library books from Wikipedia now, and show what came |
+| `--reset` | put this creature away in `archive/` so a new one hatches (see below) |
+| `--simulate 7` | fast-forward a week offline with no window and print how it grew (see below) |
 
 **Touch / keys:** tap the creature to pat it · tap the mailbox or **Gift** (or G) to grant
 one of its requests or leave a surprise · drag anything it has built or made to move it ·
@@ -213,9 +215,43 @@ fake replies the same way.
 | `render.py` | all drawing (art generated in code; swap in a tileset later) |
 | `brain.py` | Groq client, model roles, budget tracking |
 | `config.py` | settings, key lookup |
+| `reset.py` | `--reset`: archives the creature so a new one hatches |
+| `simulate.py` | `--simulate`: fast-forwards days offline and reports how it grew |
 
-Its life is saved in `data/` (delete it to hatch a new creature); what it makes,
-its diary, dreams and identity reviews are in `creations/`.
+Its life is saved in `data/`; what it makes, its diary, dreams and identity reviews are
+in `creations/`.
+
+## Starting over
+
+Quit it first, then:
+
+```bash
+python3 main.py --reset
+```
+
+It asks you to type the creature's name to confirm. Nothing is deleted: `data/`,
+`creations/`, the Wikipedia books it was sent and a copy of `appearance.json` are moved into
+`archive/<date>_<name>/`, and `appearance.json` goes back to the one-eyed blob (add
+`--keep-look` to keep your drawing). `data/budget.json` stays where it is, because today's
+Groq usage belongs to your key, not the creature. Don't just delete `data/`: that would
+throw the budget away too. A new creature hatches next time it starts. To bring an old
+one back, quit and move its archived folders back.
+
+## Fast-forwarding to test changes
+
+```bash
+python3 main.py --simulate 7               # a week, from a new hatchling
+python3 main.py --simulate 7 --attentive   # ...with you patting it, chatting and granting requests
+python3 main.py --simulate 3 --sim-from-save   # a copy of your current creature
+```
+
+This runs the real body, mind, schedule, sleep and weekend dream with the offline brain on
+a pretend clock, with no window and no API calls, at about 15 seconds per workday. After
+each night it prints what it did most, skill levels, quirks, interests, builds, requests,
+creations and mood, then lists any errors. Your real creature is never touched; the
+simulated life is kept in a temporary folder (or `--sim-dir`) so you can read its diary
+and call log. `--seed 3` repeats a run more or less exactly. The offline brain's thoughts
+are canned, so this checks behaviour and pacing, not personality.
 
 ## Starting it automatically on the Pi
 

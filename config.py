@@ -23,6 +23,18 @@ JOURNAL_FILE = DATA_DIR / "journal.log"
 CALL_LOG_FILE = DATA_DIR / "groq_calls.log"   # every AI request and reply, readable (see brain.py)
 CALL_LOG = os.environ.get("DESK_COMPANION_CALL_LOG", "1") != "0"
 CALL_LOG_MAX_BYTES = 2_000_000                # then it's moved to groq_calls.log.1 and a new one starts
+ARCHIVE_DIR = BASE_DIR / "archive"            # old creatures put away by --reset (see reset.py)
+
+
+def use_data_root(root):
+    """Keep this run's life somewhere else (the simulation uses a temporary folder).
+    Every module looks these up when it needs them, so this works after import too."""
+    global DATA_DIR, CREATIONS_DIR, STATE_FILE, WORLD_FILE, BUDGET_FILE, JOURNAL_FILE, CALL_LOG_FILE, FEED_FILE
+    root = Path(root)
+    DATA_DIR, CREATIONS_DIR = root / "data", root / "creations"
+    STATE_FILE, WORLD_FILE = DATA_DIR / "state.json", DATA_DIR / "world.json"
+    BUDGET_FILE, JOURNAL_FILE = DATA_DIR / "budget.json", DATA_DIR / "journal.log"
+    CALL_LOG_FILE, FEED_FILE = DATA_DIR / "groq_calls.log", DATA_DIR / "feed.json"
 
 # --- Screen (official Raspberry Pi 7" display is 800x480) -------------------
 SCREEN_W, SCREEN_H = 800, 480

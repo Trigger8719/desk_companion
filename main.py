@@ -7,6 +7,8 @@
     python3 main.py --fullscreen    for the Pi's 7" screen (or DESK_COMPANION_FULLSCREEN=1)
     python3 main.py --models        show which Groq models your key has and how they're used
     python3 main.py --feed          fetch today's new books from Wikipedia now (see feed.py)
+    python3 main.py --reset         put this creature away in archive/ so a new one hatches (see reset.py)
+    python3 main.py --simulate 7    fast-forward a week offline, no window, and report (see simulate.py)
 
 Controls: tap the creature to pat it, tap the mailbox (or Gift) to leave a present or
 grant one of its requests, drag things it has built or made to move them, Chat / Enter
@@ -45,8 +47,26 @@ def main():
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--models", action="store_true")
     ap.add_argument("--feed", action="store_true", help="fetch today's new library books now")
+    ap.add_argument("--reset", action="store_true", help="archive this creature so a new one hatches")
+    ap.add_argument("--yes", action="store_true", help="with --reset: don't ask to confirm")
+    ap.add_argument("--keep-look", action="store_true", help="with --reset: keep your appearance.json drawing")
+    ap.add_argument("--simulate", type=int, metavar="DAYS", help="fast-forward DAYS days offline, no window")
+    ap.add_argument("--sim-from-save", action="store_true", help="simulate a copy of your current creature")
+    ap.add_argument("--attentive", action="store_true", help="in the simulation, pat, chat and grant requests")
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--sim-dir")
     ap.add_argument("--frames", type=int, default=0, help=argparse.SUPPRESS)  # headless testing
     args = ap.parse_args()
+
+    if args.reset:
+        import reset
+        reset.reset(yes=args.yes, keep_look=args.keep_look)
+        return
+    if args.simulate:
+        import simulate
+        ok = simulate.run(args.simulate, from_save=args.sim_from_save, attentive=args.attentive,
+                          seed=args.seed, sim_dir=args.sim_dir)
+        sys.exit(0 if ok else 1)
 
     if args.feed:
         import json
