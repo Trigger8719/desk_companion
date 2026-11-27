@@ -181,7 +181,17 @@ def _report_time_and_tokens(life, brain):
         print("  busiest minutes: " + "   ".join(f"{r}: {brain.peak_calls[r]}" for r in ("quick", "voice", "deep")
                                                  if r in brain.peak_calls))
         print(f"  of {config.DEFAULT_LIMITS['tpd'] // 1000}k a day and {config.DEFAULT_LIMITS['tpm'] // 1000}k "
-              f"a minute per model on the free plan")
+              f"a minute per model on the free plan (planned up to {config.DEFAULT_LIMITS['tpm'] * config.BUDGET_SAFETY / 1000:.1f}k)")
+        import pacer
+        n = len(workdays)
+        for r in ("quick", "voice", "deep"):
+            jobs = sorted(brain.by_job.get(r, {}).items(), key=lambda kv: -kv[1])
+            print(f"  {r} by job, per workday: " + ", ".join(f"{pacer.JOB_NAMES.get(k, k.lower())} {v / n / 1000:.1f}k"
+                                                            for k, v in jobs if v / n >= 300))
+        later = life.pacer.said_later
+        if later:
+            print("  pacer said not now: " + ", ".join(f"{j} ({why}) {c}" for (j, why), c in
+                                                       sorted(later.items(), key=lambda kv: -kv[1])))
 
 
 def _weeks():

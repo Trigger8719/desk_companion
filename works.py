@@ -17,7 +17,7 @@ Kinds (KINDS) and their stages:
 
 The stages with an AI call (plan, part, finish, notes, writeup) only move on when that call
 comes back. Sessions in between, or when the day's allowance for works is spent (see
-life._works_may_call), are visible work with no call: mulling, crossing out, pinning notes.
+the pacer, pacer.py), are visible work with no call: mulling, crossing out, pinning notes.
 'Look it up' fetches a Wikipedia article in code (feed.look_up): the model only ever names a
 search phrase, it never touches the internet itself. Articles it fetches go in
 library/wikipedia/ and are removed after FEED_KEEP_DAYS like the morning's books.
@@ -53,8 +53,8 @@ from mind import LOUNGE_TIME, clamp
 
 KINDS = {   # key: the activity it counts as; parts: (fewest, most); words: per part
     "poem":   {"key": "write", "skill": "writing", "parts": (1, 1), "words": (50, 180), "unit": "poem"},
-    "story":  {"key": "write", "skill": "writing", "parts": (3, 5), "words": (160, 360), "unit": "chapter"},
-    "essay":  {"key": "write", "skill": "writing", "parts": (2, 3), "words": (120, 280), "unit": "part"},
+    "story":  {"key": "write", "skill": "writing", "parts": (3, 5), "words": (200, 450), "unit": "chapter"},
+    "essay":  {"key": "write", "skill": "writing", "parts": (2, 3), "words": (160, 360), "unit": "part"},
     "letter": {"key": "write", "skill": "writing", "parts": (1, 1), "words": (50, 160), "unit": "letter"},
     "thread": {"key": "inquire", "skill": "research", "parts": (2, 4), "words": (120, 280), "unit": "source"},
     "drawing":   {"key": "art", "skill": "art", "parts": (2, 3), "words": (0, 0), "unit": "drawing"},
@@ -64,7 +64,7 @@ KINDS = {   # key: the activity it counts as; parts: (fewest, most); words: per 
 KEYS = {"write", "inquire", "art"}
 APPEAL = {"write": 1.6, "inquire": 1.4, "art": 1.8}     # base pull of a session: writing is its main craft; inquiry's
                                             # look-ups and notes come thick and fast, so it needs less pull
-ROLE = {"plan": "voice", "part": "voice", "finish": "voice", "notes": "quick", "writeup": "deep"}
+ROLE = {"plan": "voice", "part": "voice", "revise": "voice", "finish": "voice", "notes": "deep", "writeup": "deep"}
 CALLS = set(ROLE)                 # stages that need the model; "lookup", "post" and art's "layer" don't
 ART = set(art.KINDS)
 MAX_IDEAS = 14
@@ -287,6 +287,7 @@ def label(w):
             "part": "writing a letter" + (f" to {w['to']}" if w.get("to") else "") if kind == "letter"
             else "drafting a poem" if kind == "poem" else f"writing {unit} {n}",
             "finish": "polishing the poem" if kind == "poem" else f"finishing the {kind}",
+            "revise": "reading back its draft",
             "lookup": f"looking up {_clean(w['query'], 26)}", "notes": "making notes",
             "writeup": "writing up its findings", "post": "posting a letter"}.get(st, f"working on a {kind}")
 
@@ -326,13 +327,33 @@ def tidy(mind, day):
 
 
 # ---------- what it hands the model ----------
-def so_far(w, chars=1800):
-    """The piece so far: summaries of earlier parts, the last one in full (trimmed)."""
+def so_far(w, chars=4000):
+    """The piece so far: the latest parts in full, as many as fit in `chars`, and one-line
+    summaries of the earlier ones."""
     if not w["parts"]:
         return "nothing yet"
-    lines = [f"{i + 1}. {p.get('summary', '')}" for i, p in enumerate(w["parts"][:-1])]
-    last = w["parts"][-1].get("text", "")
-    return "\n".join(lines + [f"{len(w['parts'])}. (in full) {last[-chars:]}"])
+    out, room = [], chars
+    for i in range(len(w["parts"]) - 1, -1, -1):
+        p = w["parts"][i]
+        text = p.get("text", "")
+        if text and (room >= len(text) or i == len(w["parts"]) - 1):
+            out.append(f"{i + 1}. (in full) {text[-room:] if room < len(text) else text}")
+            room -= min(room, len(text))
+        else:
+            out.append(f"{i + 1}. {p.get('summary', '')}")
+    return "\n".join(reversed(out))
+
+
+def draft(w, chars=6000):
+    """The whole draft for revising: every part it still has in full, trimmed evenly."""
+    parts = [p for p in w["parts"] if p.get("text")]
+    each = max(400, chars // max(1, len(parts)))
+    return "\n\n".join(f"[{i + 1}] {p.get('text', '(lost)')[:each]}" for i, p in enumerate(w["parts"]))
+
+
+def lessons(mind):
+    notes = mind.s.get("craft_notes") or []
+    return ("\nWhat you told yourself after reading back last week's work: " + " ".join(notes)) if notes else ""
 
 
 def notes_text(w):
@@ -409,6 +430,21 @@ Respond with ONLY a JSON object:
                something it makes you want to write or find out next, or null
   "view": {{"topic": 1-3 words, "stance": what writing it has left you thinking, one sentence}} or null"""
 
+REVISE = """{persona}
+
+{self}
+
+WRITING: REVISE. You've drafted your {kind} '{title}': {premise}
+Read it back as an editor would, honestly and in your own way:
+{draft}
+Pick the {unit} that most needs work and rewrite it: keep what's good, fix what isn't.{done} Your writing
+skill is level {skill}{skill_note}. HARD LIMIT: at most {words} words.
+Respond with ONLY a JSON object:
+  "part": the number of the {unit} you rewrote
+  "text": the rewritten {unit}
+  "note": what was wrong with it and what you changed, one sentence
+  "thought": how you feel about the piece now, one sentence"""
+
 FINISH_ASK = {"poem": ("Read your draft back and revise it into its final form.", "the finished poem"),
               "story": ("Write its ending: a last scene, an epilogue or a moral, in your way.", "the ending"),
               "essay": ("Write its conclusion: what you've argued, and what you really think.", "the conclusion")}
@@ -455,6 +491,8 @@ Respond with ONLY a JSON object:
 def prompt(mind, w, persona, me, world=None):
     """(role, system prompt, max_tokens) for the work's current stage."""
     st, kind = stage(w), w["kind"]
+    if kind != "thread":
+        me += lessons(mind)
     if kind in ART:
         if st == "plan":
             return "voice", art.plan_prompt(mind, world, w, persona, me), 1600
@@ -478,6 +516,11 @@ def prompt(mind, w, persona, me, world=None):
         return "voice", PART.format(persona=persona, self=me, kind=kind, title=w["title"], premise=w["premise"] or w["idea"],
                                     outline="; ".join(w["outline"]) or "(make it up as you go)", so_far=so_far(w),
                                     which=which, skill=lvl, skill_note=note, words=n_words, unit=unit), 450 + n_words * 3
+    if st == "revise":
+        return "voice", REVISE.format(persona=persona, self=me, kind=kind, title=w["title"], premise=w["premise"] or w["idea"],
+                                      draft=draft(w), unit=unit, skill=lvl, skill_note=note,
+                                      done=f" (You've already rewritten {unit} {w['revised'][-1]}.)" if w.get("revised") else "",
+                                      words=n_words), 450 + n_words * 3
     if st == "finish":
         ask, field = FINISH_ASK[kind]
         n = n_words if kind == "poem" else min(n_words, 90)
@@ -486,7 +529,7 @@ def prompt(mind, w, persona, me, world=None):
                                       words=n), 450 + n * 3
     if st == "notes":
         src = w["source"] or {}
-        return "quick", NOTES.format(persona=persona, self=me, question=w["idea"], notes=notes_text(w),
+        return "deep", NOTES.format(persona=persona, self=me, question=w["idea"], notes=notes_text(w),
                                      query=w["query"], source=src.get("title", "?"),
                                      text=src.get("text", "")[:config.LIBRARY_MAX_CHARS]), 900
     if st == "writeup":
@@ -510,7 +553,8 @@ def apply(mind, w, r, day, world=None):
         w["outline"] = outline[:hi] if len(outline) >= lo else outline + ["(it'll come to it)"] * (lo - len(outline))
         w["stages"] = w["stages"][:w["at"] + 1] + ["part"] * len(w["outline"]) * (kind != "poem") + w["stages"][w["at"] + 1:]
         if kind != "poem":
-            w["stages"].append("finish")
+            passes = 0 if kind not in ("story", "essay") else 2 if len(w["outline"]) >= 4 else 1
+            w["stages"] += ["revise"] * passes + ["finish"]       # an editor's read (two for a long story)
         mind.event(f"started a {kind}: '{w['title']}'" + (f" ({w['premise']})" if w["premise"] else ""), "plan")
         advance(w, day)
         return thought or f"A new {kind}. '{w['title']}'."
@@ -528,6 +572,21 @@ def apply(mind, w, r, day, world=None):
             mind.event(f"wrote a letter to {w['to']} about {w['title']}")
         elif kind != "poem":
             mind.event(f"wrote {KINDS[kind]['unit']} {len(w['parts'])} of my {kind} '{w['title']}'")
+        return thought
+    if st == "revise":
+        text = str(r.get("text") or "").strip()
+        try:
+            n = max(1, min(len(w["parts"]), int(r.get("part") or len(w["parts"]))))
+        except (TypeError, ValueError):
+            n = len(w["parts"])
+        if text and w["parts"]:
+            w["parts"][n - 1]["text"] = text[:3000]
+            w["edit_note"] = _clean(r.get("note"), 200)
+            w["revised"] = w.get("revised", []) + [n]
+            mind.event(f"read back my {kind} '{w['title']}' and rewrote {KINDS[kind]['unit']} {n}"
+                       + (f": {w['edit_note']}" if w.get("edit_note") else ""))
+            mind.practice("writing", 1)
+        advance(w, day)
         return thought
     if st == "finish":
         text = str(r.get("text") or "").strip()
@@ -669,6 +728,73 @@ def finished(mind, w):
     mind.s["creations"] = (mind.s["creations"] + [{"t": time.time(), "kind": w["kind"] if w["kind"] != "thread" else "inquiry",
                                                    "title": w["title"], "topic": w.get("topic") or "",
                                                    "file": w.get("file"), "placed": True}])[-100:]
+
+
+# ---------- reading back its week (life._review_week, Friday afternoons) ----------
+REVIEW = """{persona}
+
+{self}
+
+THE WEEK IN REVIEW. It's Friday afternoon. You sit down and read back everything you made and
+found out this week, as a critic would: honestly, in your own manner, neither falsely modest nor
+puffed up.
+{pieces}
+Views you changed your mind about this week: {changed}
+{last}
+Respond with ONLY a JSON object:
+  "note": your critic's note on the week's work, 80-200 words
+  "best": the title of the piece you're proudest of
+  "weakest": the title of the one that worked least, or null
+  "lessons": [1-3 short things to do differently or keep doing, in your own words]
+  "next": [up to 2 {{"kind": "story", "poem", "essay", "letter" or "question", "about": one sentence}}]
+  "thought": how you feel about the week, one sentence"""
+
+
+def week_pieces(mind, since):
+    return [w for w in works(mind) if w["status"] == "done" and (w.get("finished") or "") >= since]
+
+
+def review_prompt(mind, persona, me, since):
+    out = []
+    for w in week_pieces(mind, since)[-10:]:
+        what = w["kind"] if w["kind"] != "thread" else "inquiry"
+        body = w.get("finding") or w.get("blurb") or ""
+        text = next((p.get("text") for p in reversed(w["parts"]) if p.get("text")), "")
+        out.append(f"- {what} '{w['title']}': {body} " + (f"\"{text[:280]}...\"" if text else ""))
+    import views
+    changed = [f"{v['topic']} (now: {v['stance']})" for v in views.views(mind)
+               if v["history"] and v["history"][-1]["day"] >= since]
+    last = mind.s.get("craft_notes")
+    return REVIEW.format(persona=persona, self=me, pieces="\n".join(out) or "- nothing finished",
+                         changed="; ".join(changed) or "none",
+                         last=f"Last week you told yourself: {' '.join(last)}" if last else "")
+
+
+def apply_review(mind, r, day):
+    note = str(r.get("note") or "").strip()
+    if not note:
+        return None
+    ls = [_clean(x, 120) for x in (r.get("lessons") or []) if _clean(x)] if isinstance(r.get("lessons"), list) else []
+    if ls:
+        mind.s["craft_notes"] = ls[:3]
+    for i in (r.get("next") or [])[:2] if isinstance(r.get("next"), list) else []:
+        if isinstance(i, dict):
+            add_idea(mind, i.get("kind", ""), i.get("about"), "review")
+    best = _clean(r.get("best"), 60)
+    mind.s.setdefault("reviews", []).append({"day": day, "best": best, "lessons": ls[:3]})
+    del mind.s["reviews"][:-8]
+    mind.event(f"read back my week's work" + (f": proudest of '{best}'" if best else ""), "created")
+    mind.practice("writing", 1)
+    try:
+        folder = config.CREATIONS_DIR / "reviews"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{day}_week_in_review.md").write_text(
+            f"# The week in review, {day}\n\n{note}\n\n" + (f"Proudest of: {best}\n" if best else "")
+            + (f"Worked least: {_clean(r.get('weakest'), 60)}\n" if _clean(r.get("weakest")) else "")
+            + ("\nNext time:\n" + "\n".join(f"- {x}" for x in ls) + "\n" if ls else ""), encoding="utf-8")
+    except OSError:
+        pass
+    return _clean(r.get("thought"), 140) or "Hm. Not bad, this week. Mostly."
 
 
 # ---------- on disk ----------

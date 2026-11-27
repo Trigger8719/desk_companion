@@ -103,14 +103,17 @@ MAX_REQUESTS_PER_DAY = 2                 # items it may ask Aaron for
 REQUEST_DAYS = 3                         # an ungranted request lapses after this many workdays
 MAX_BUILDS_PER_DAY = 2
 
-# Works (works.py): long pieces of writing and lines of inquiry, paid for with what the day's
-# routine leaves over. Routine thoughts are paced to use whatever the quick model has left, so
-# its share for works is kept back from them first (fewer, not no, routine thoughts). Voice and
-# deep do little else (chats, making things, sleep: ~10-25k a day of their 200k). Each model's
-# share for works is spread evenly through the working day.
-WORKS_TOKENS = {"quick": 40000, "voice": 120000, "deep": 80000}
-WORKS_TOKEN_SLACK = 6000                 # a call's worth ahead of the even spread is fine
-WORKS_CALL_GAP = 90                      # seconds between works calls on one model (per-minute limits)
+# The pacer (pacer.py): each model's day, by job, in tokens. Each model may use about 170k
+# (200k x BUDGET_SAFETY). Routine thoughts get what quick has left; deep's night reserve is
+# DEEP_RESERVE_TOKENS. Measured with --simulate 28 (2026-11-27): quick ~136k (thoughts),
+# voice ~95k, deep ~50k by day; the rest is headroom for chatty days and real calls running long.
+TOKEN_PLAN = {
+    "quick": {"read": 15000},
+    "voice": {"chat": 30000, "works": 125000},
+    "deep":  {"works": 55000, "ponder": 55000, "reflect": 20000},
+}
+PACER_SLACK = 6000                       # a call's worth ahead of the even spread is fine
+PACER_CALL_GAP = 90                      # seconds between works/pondering calls on one model
 # The travelling peddler (peddler.py) is parked: off until we decide how a stall of
 # wares you choose yourself should work. Its code stays; True brings the old cart back.
 PEDDLER = False

@@ -35,8 +35,8 @@ import config
 from mind import clamp
 
 MAX_VIEWS = 12
-PONDERS_PER_DAY = 6        # deep calls a day for pondering, at most
-PONDER_GAP = 40 * 60       # seconds between ponderings that make a call
+PONDERS_PER_DAY = 8        # deep calls a day for pondering, at most
+PONDER_GAP = 30 * 60       # seconds between ponderings that make a call
 MAX_EVIDENCE = 6
 SURE_WORDS = ((0.8, "quite sure"), (0.6, "fairly sure"), (0.4, "half sure"), (0.0, "not sure at all"))
 STOP = {"the", "and", "that", "this", "with", "what", "about", "from", "they", "their", "there", "which",
@@ -243,8 +243,9 @@ def prompt(mind, v, topic, persona, me):
     if v:
         held = (f"What you've thought so far: \"{v['stance']}\" ({sure_word(v['sure'])}; since {v['formed']}"
                 + (f", changed {len(v['history'])} times" if v["history"] else "") + f"). Your reason: {v['why'] or '?'}"
-                + (f" What would change your mind: {v['would_change']}" if v.get("would_change") else ""))
-        ev = v["evidence"] or material(mind, topic)
+                + (f" What would change your mind: {v['would_change']}" if v.get("would_change") else "")
+                + "".join(f"\nOn {h['day']} you thought instead: \"{h['was']}\"" for h in v["history"]))
+        ev = list(dict.fromkeys(v["evidence"] + material(mind, topic)))[-8:]
     else:
         held = "You haven't made up your mind about it yet: what do you actually think?"
         ev = material(mind, topic)

@@ -103,6 +103,10 @@ class Budget:
                 m["remaining_req"] = num("x-ratelimit-remaining-requests")
         self.save()
 
+    def minute_tokens(self, model):
+        with self.lock:
+            return sum(x[1] for x in self._get(model)["minute"])
+
     def tokens_left(self, model, reserve=0):
         with self.lock:
             m = self._get(model)
@@ -120,7 +124,7 @@ class Budget:
 _log_lock = threading.Lock()
 
 
-def log_call(role, model, payload, *, raw=None, parsed=None, tokens=None, secs=None, error=None, attempt=None):
+def log_call(role, model, payload, *, raw=None, parsed=None, tokens=None, secs=None, error=None, attempt=None, est=None):
     """Append one readable entry to data/groq_calls.log. Never includes the API key
     (it only travels in the request header, which isn't logged)."""
     if not config.CALL_LOG:
@@ -129,6 +133,8 @@ def log_call(role, model, payload, *, raw=None, parsed=None, tokens=None, secs=N
     head = f"{datetime.now():%Y-%m-%d %H:%M:%S}  role={role}  model={model}"
     if tokens is not None:
         head += f"  tokens={tokens}"
+    if est is not None:
+        head += f"  est={est}"
     if secs is not None:
         head += f"  {secs:.1f}s"
     if attempt:
@@ -333,7 +339,8 @@ class GroqBrain:
         self.budget.record(model, tokens, headers)
         raw = result["choices"][0]["message"].get("content") or ""
         out = parse_json(raw)
-        log_call(role, model, payload, raw=raw, parsed=out, tokens=tokens, secs=time.time() - t0)
+        est = (len(system) + sum(len(m["content"]) for m in messages)) // 3 + max_tokens // 2   # as pacer.estimate
+        log_call(role, model, payload, raw=raw, parsed=out, tokens=tokens, secs=time.time() - t0, est=est)
         out["_model"], out["_tokens"] = model, tokens
         return out
 
@@ -350,6 +357,18 @@ class GroqBrain:
 
     def status(self):
         return {r: (m, self.budget.fraction_left(m)) for r, m in self.roles.items()}
+
+    def minute_tokens(self, role):
+        """Tokens this role's model used in the last minute (pacer.py)."""
+        model = self.roles.get(role)
+        return self.budget.minute_tokens(model) if model else 0
+
+    def spent_today(self, role):
+        model = self.roles.get(role)
+        if not model:
+            return 0
+        with self.budget.lock:
+            return self.budget._get(model)["tok_day"]
 
 
 class RateLimited(BrainError):
@@ -375,10 +394,13 @@ class OfflineBrain:
         self.peak = {}                   # role -> most tokens in any one minute of the working day
         self._minute = {}                # role -> (minute, tokens so far, which calls)
         self.peak_calls = {}             # role -> when the busiest minute was, and what was in it
+        self.recent = {}                 # role -> [(time, tokens)] in the last minute (pacer.py)
+        self.by_job = {}                 # role -> {job mark: tokens} over the whole run
 
     MARKS = ["ART: PLAN", "ART: FINISH", "WRITING: PLAN", "WRITING: PART", "WRITING: LETTER", "WRITING: FINISH", "INQUIRY: NOTES",
              "INQUIRY: WRITE-UP", "READING.", "A MOMENT TO REFLECT", "NIGHTLY", "WEEKEND DREAM", "EVOLVE",
-             "WEEKEND IDENTITY REVIEW", "CONTEMPLATE", "DESIGN SOMETHING TO BUILD", "MAKE SOMETHING", "RESEARCH.", "A MESSAGE IN A BOTTLE", "NAME YOURSELF"]
+             "WEEKEND IDENTITY REVIEW", "CONTEMPLATE", "DESIGN SOMETHING TO BUILD", "WRITING: REVISE",
+             "THE WEEK IN REVIEW", "Aaron is talking", "MAKE SOMETHING", "RESEARCH.", "A MESSAGE IN A BOTTLE", "NAME YOURSELF"]
 
     @staticmethod
     def estimate(system, messages, max_tokens):
@@ -392,6 +414,10 @@ class OfflineBrain:
         now = datetime.fromtimestamp(time.time())
         day = self.usage.setdefault(now.date().isoformat(), {})
         day[role] = day.get(role, 0) + tokens
+        self.recent.setdefault(role, []).append((time.time(), tokens))
+        job = self.by_job.setdefault(role, {})
+        mark = next((k for k in self.MARKS if k in system), "THINK")
+        job[mark] = job.get(mark, 0) + tokens
         if not config.WAKE_HOUR <= now.hour < config.SLEEP_HOUR:
             return                       # night's sleep calls queue behind Budget.check's per-minute limit
         stamp = now.strftime("%Y%m%d%H%M")
@@ -420,6 +446,15 @@ class OfflineBrain:
 
     def status(self):
         return {r: ("offline", 1.0) for r in self.roles}
+
+    def minute_tokens(self, role):
+        now = time.time()
+        self.recent[role] = [x for x in self.recent.get(role, []) if now - x[0] < 60]
+        return sum(x[1] for x in self.recent[role])
+
+    def spent_today(self, role):
+        from datetime import datetime
+        return self.usage.get(datetime.fromtimestamp(time.time()).date().isoformat(), {}).get(role, 0)
 
     # --- standing in for a real model's judgement, when it can see the mind ---
     def _focus(self):
@@ -575,6 +610,17 @@ class OfflineBrain:
             if ("WRITE-UP" in system or "WRITING: FINISH" in system) and random.random() < 0.5:
                 work["view"] = self._stance(t) if "WRITE-UP" in system else {"topic": t, "stance": self._stance(t)}
             return work
+        if "WRITING: REVISE" in system:
+            n = len(re.findall(r"^\[\d+\]", system, re.M)) or 1
+            return {"part": random.randint(1, n), "text": f"(rewritten) It was mostly about {t}, in the end. " * 12,
+                    "note": f"too much {t}, not enough feeling", "thought": "Better. I think."}
+        if "THE WEEK IN REVIEW" in system:
+            titles = re.findall(r"^- \w+ '(.+?)'", system, re.M)
+            return {"note": f"A week of {t}. Some of it worked. The rest was a learning experience. " * 4,
+                    "best": random.choice(titles) if titles else None, "weakest": None,
+                    "lessons": random.sample([f"less {t}", "shorter endings", "trust the first line",
+                                              "say what I mean", "more weather"], 2),
+                    "next": [{"kind": "poem", "about": f"what I got wrong about {t}"}], "thought": "Not bad. Not bad."}
         if "CONTEMPLATE" in system:
             topic = re.search(r"think properly about (.+?)\.\n", system)
             topic = topic.group(1) if topic else t

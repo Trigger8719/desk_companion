@@ -7,6 +7,7 @@
     python3 main.py --fullscreen    for the Pi's 7" screen (or DESK_COMPANION_FULLSCREEN=1)
     python3 main.py --models        show which Groq models your key has and how they're used
     python3 main.py --feed          fetch today's new books from Wikipedia now (see feed.py)
+    python3 main.py --budget        what each model spent today, by job (see pacer.py)
     python3 main.py --reset         put this creature away in archive/ so a new one hatches (see reset.py)
     python3 main.py --simulate 7    fast-forward a week offline, no window, and report (see simulate.py)
     python3 main.py --simulate 28 --compare   three month-long lives, checked against the balance targets
@@ -49,6 +50,8 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0, help="time multiplier for testing")
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--models", action="store_true")
+    ap.add_argument("--budget", nargs="?", const="", metavar="DAY",
+                    help="what each model spent today (or DAY, e.g. 2026-11-27), by job, from the call log")
     ap.add_argument("--feed", action="store_true", help="fetch today's new library books now")
     ap.add_argument("--reset", action="store_true", help="archive this creature so a new one hatches")
     ap.add_argument("--yes", action="store_true", help="with --reset: don't ask to confirm")
@@ -66,6 +69,10 @@ def main():
     ap.add_argument("--frames", type=int, default=0, help=argparse.SUPPRESS)  # headless testing
     args = ap.parse_args()
 
+    if args.budget is not None:
+        import pacer
+        pacer.report(args.budget or None)
+        return
     if args.reset:
         import reset
         reset.reset(yes=args.yes, keep_look=args.keep_look)

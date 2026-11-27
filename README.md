@@ -27,6 +27,7 @@ keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
 | `--offline` | fake brain, no API calls, no budget used |
 | `--speed 60` | fast-forward time (1 min = 1 hour); pair with `--offline` |
 | `--feed` | fetch today's new library books from Wikipedia now, and show what came |
+| `--budget` | what each model spent today (or `--budget 2026-11-27`), by job, real tokens against the estimates |
 | `--reset` | put this creature away in `archive/` so a new one hatches (see below) |
 | `--simulate 7` | fast-forward a week offline with no window and print how it grew (see below) |
 
@@ -211,6 +212,13 @@ Most of a creature's pastimes last a minute or two. **Works** last days (`works.
   taken off the shelf after `FEED_KEEP_DAYS` like the morning's books. Offline, or with the feed
   off, it uses a book from its shelf instead.
 
+**Depth.** Each chapter is written with the latest chapters in front of it in full (about 4,000
+characters) and the rest summarised. Before a story or essay is finished it reads the draft back
+as an editor and rewrites the part that most needs it (twice for a long story). On Friday
+afternoons it reads back the week's finished works as a critic and writes a note
+(`creations/reviews/`): what it's proudest of, what worked least, and up to three lessons, which
+go into its writing prompts the next week.
+
 Each session is a few minutes at its desk, the bench, the bookshelf or a quiet spot in the
 woods, labelled on screen ("writing chapter 2: 'The Moon's Pantry'"). The piece grows in
 `creations/writing/`, `creations/letters/` or `creations/research/` as it goes, and the
@@ -232,11 +240,10 @@ writing takes about a quarter (up to two pieces on the go, plus a letter), art 6
 [Art](#art)), and inquiry follows its curiosity, from a few percent of its day for an incurious
 creature to a quarter for a curious one.
 
-**Tokens.** Works spend what the day's routine leaves over (`WORKS_TOKENS` in `config.py`):
-120k a day on voice (writing), 80k on deep (write-ups) and 40k on quick (notes), spread evenly
-through the working day, with at most one works call per model every 90 seconds. Sessions when
-the allowance is ahead of schedule are still work on screen: it mulls the piece over. The
-quick model's share is kept back from routine thoughts, which are paced to use the rest.
+**Tokens.** Works have their share of each model's day from the pacer (see
+[Groq free-plan budget](#groq-free-plan-budget)): writing and art on voice, inquiry notes and
+write-ups on deep. A session when its share is ahead of schedule is still work on screen: it
+mulls the piece over.
 
 ## Art
 
@@ -284,7 +291,7 @@ Views come out of its own life: an inquiry's write-up, an essay or story it fini
 read, a chat with you. Something new on a subject it already has a view about becomes evidence,
 waiting to be thought over.
 
-**Pondering.** A few times a day (at most 6, 40 minutes apart) it sits somewhere quiet (the
+**Pondering.** A few times a day (at most 8, 30 minutes apart) it sits somewhere quiet (the
 bench, the pond, the woods, or by the window when it rains) and thinks one view through: the
 one with most new evidence, or the one it's least sure of, or, before it has any, something
 that's been on its mind. One deep call weighs it up, and it holds firm, grows surer, softens,
@@ -402,9 +409,20 @@ Your three models get a job each (`--models` shows the mapping):
 
 | job | used for | default model |
 |---|---|---|
-| quick | routine thoughts during the day | gpt-oss-20b |
-| voice | chatting, naming, making things, writing works | qwen3.8-27b |
-| deep | nightly sleep, weekend dreams, inquiry write-ups, pondering, designs | gpt-oss-120b |
+| quick | routine thoughts, reading | gpt-oss-20b |
+| voice | chatting, naming, writing and art | qwen3.8-27b |
+| deep | nightly sleep, weekend dreams, reflecting, inquiry notes and write-ups, pondering, designs, the weekly review | gpt-oss-120b |
+
+**The pacer** (`pacer.py`) plans each model's day: `TOKEN_PLAN` in `config.py` gives each job its
+tokens a day. Routine thoughts get whatever quick has left, after what reading will still want.
+Voice: 30k for chat (never refused; a chatty day comes out of works'), 125k for writing and art.
+Deep: 55k for inquiry notes and write-ups, 55k for pondering, designs and the weekly review,
+20k for reflecting, and the night's 40k reserve. A job's share is spread evenly over the waking
+day; works and pondering keep 90 seconds between calls on a model, and nothing is sent that
+would push a model past 6.8k tokens in a rolling minute (85% of the free plan's 8k). The first
+Info page shows each model's spend today and what it went on. `python3 main.py --budget`
+prints a day's real spend from the call log, by job, with real tokens against the pacer's
+estimates.
 
 Each model's requests and tokens (per minute and per day) are tracked in
 `data/budget.json` and checked *before* every call. Routine thinking is spaced out so the
@@ -447,6 +465,7 @@ fake replies the same way.
 | `potions.py` | what its brews do |
 | `works.py` | long works: writing, letters, lines of inquiry, art; ideas; drive against lounging |
 | `art.py` | drawings, paintings, sculptures: supplies, subjects, shapes, drawing them |
+| `pacer.py` | each model's day by job: shares, pacing, `--budget` |
 | `views.py` | its views, pondering them, and what it brings to chat |
 | `pitches.py` | things it designs itself and asks you to approve |
 | `render.py` | all drawing (art generated in code; swap in a tileset later) |
@@ -489,7 +508,7 @@ a pretend clock, with no window and no API calls, at about 15 seconds per workda
 each night it prints what it did most, how much of the day it lounged, its works, skill
 levels, quirks, interests, builds, requests, creations, mood and temperament (its baseline
 personality). At the end: where its time went over the whole run (lounging by week), what it
-finished, its views and pitches, the tokens a real day would have used per model (estimated from the prompts; daily
+finished, its views and pitches, the tokens a real day (by job, and how often the pacer said not now) would have used per model (estimated from the prompts; daily
 average, most, and the busiest minute of the working day), how its temperament moved, and any
 errors.
 

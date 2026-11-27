@@ -1382,9 +1382,14 @@ class Renderer:
             line(f"Cut off at {config.LIBRARY_MAX_CHARS} chars: " + ", ".join(b.id for b in long[:3]),
                  col=(250, 180, 170))
         y += 6
-        line("Brain budget left today:", col=(255, 220, 150))
+        x, y = 420, MAP_H * T - 46 - 4 * (self.small.get_height() + 1)    # foot of the right column
+        line("Thinking today (of about 170k a model):", col=(255, 220, 150))
         for role, (model, frac) in life.brain.status().items():
-            line(f"  {role}: {model.split('/')[-1]}  {frac * 100:.0f}%")
+            jobs = (life.pacer._book()[0].get(role) or {})
+            top = ", ".join(f"{j} {v / 1000:.0f}k" for j, v in sorted(jobs.items(), key=lambda kv: -kv[1])[:3] if v >= 500)
+            total = max(life.brain.spent_today(role), sum(jobs.values()))
+            line(f"  {role}: {total / 1000:.0f}k" + (f" ({top})" if top else "")
+                 + f"  {model.split('/')[-1]}")
         # right column: latest creation or dream
         x, y = 420, 30
         if life.latest_creation:

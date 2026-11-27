@@ -23,6 +23,7 @@ import sleep
 import views
 import works
 from brain import BrainError, OfflineBrain, OutOfBudget
+from pacer import Pacer
 from creature import Creature
 from library import Library
 from mind import Mind
@@ -161,7 +162,7 @@ class Life:
         self.last_save = time.time()
         self.wake_pending = False
         self.latest_creation = None
-        self.last_work_call = {}          # role -> when a work last used it (WORKS_CALL_GAP)
+        self.pacer = Pacer(self)          # each model's day, by job (pacer.py)
         if threaded:
             threading.Thread(target=self._worker, daemon=True).start()
         self._boot()
@@ -182,6 +183,32 @@ class Life:
         """Without the worker thread (threaded=False, for the simulation): do waiting AI jobs now."""
         while not self.jobs.empty():
             self._run_job(self.jobs.get())
+
+    def call(self, name, role, job, prompt, messages, apply, fail=None, status="", max_tokens=None, spare=False,
+             wait=True):
+        """A model call, booked with the pacer (pacer.py) under `job` and settled with what it
+        really cost. Paced jobs ask first: False (nothing sent) if now's not the time."""
+        max_tokens = max_tokens or config.MAX_TOKENS.get(role, 900)
+        est = Pacer.estimate(prompt, max_tokens)
+        if name in self.busy or not self.pacer.may(role, job, est):
+            return False
+        ticket = self.pacer.book(role, job, est)
+
+        def work(brain):
+            return brain.think(role, prompt, messages, wait=wait, max_tokens=max_tokens, spare=spare)
+
+        def ok(r):
+            Pacer.settle(ticket, r.get("_tokens") or est)
+            apply(r)
+
+        def bad(e):
+            Pacer.settle(ticket, None)
+            if fail:
+                fail(e)
+        if self.submit(Job(name, work, ok, bad), status):
+            return True
+        Pacer.settle(ticket, None)
+        return False
 
     def submit(self, job, status=""):
         if job.name in self.busy:
@@ -377,6 +404,7 @@ class Life:
         if awake and not self.body.asleep_for_night and self.mind.s["name"]:
             self._ask_for_project_parts()
             self._ask_for_art()
+            self._review_week()
 
         if time.time() - self.last_save > self.SAVE_EVERY:
             self.save()
@@ -504,9 +532,6 @@ class Life:
         prompt = RESEARCH.format(persona=PERSONA, self=self._self(), label=book.label(), history=history,
                                  text=book.text)
 
-        def work(brain):
-            return brain.think("quick", prompt, [{"role": "user", "content": "What do you make of it?"}])
-
         def apply(d):
             self.mind.apply(d, max_shift=0.12)
             takeaway = str(d.get("takeaway") or "").strip()[:200]
@@ -546,13 +571,14 @@ class Life:
 
         def fail(e):
             self.daily()["reads"] -= 1
-            if not isinstance(e, OutOfBudget):
+            if e and not isinstance(e, OutOfBudget):
                 self.notice(f"couldn't concentrate on the book: {e}")
-        self.submit(Job("research", work, apply, fail), "reading...")
+        if not self.call("research", "quick", "read", prompt, [{"role": "user", "content": "What do you make of it?"}],
+                         apply, fail, "reading..."):
+            fail(None)                                    # not now: it just reads, no call
 
     def _think(self):
-        works_left = max(0, config.WORKS_TOKENS["quick"] - self.daily().get("work_tokens", {}).get("quick", 0))
-        self.next_think = time.time() + self.brain.think_interval(self.seconds_left_today(), keep=works_left)
+        self.next_think = time.time() + self.brain.think_interval(self.seconds_left_today(), keep=self.pacer.keep_quick())
         if self.recent_events_seen > len(self.mind.s["today"]):   # day was condensed by sleep
             self.recent_events_seen = 0
         events = self.mind.s["today"][self.recent_events_seen:]
@@ -569,9 +595,6 @@ class Life:
                               suits=suits,
                               crops=", ".join(sorted({k[:-6] for k in self.world.inventory if k.endswith(' seeds')}))
                               or "no seeds")
-
-        def work(brain):
-            return brain.think("quick", prompt, [{"role": "user", "content": "What's on your mind?"}], wait=False)
 
         def apply(d):
             self.mind.apply(d, max_shift=0.12)
@@ -606,7 +629,8 @@ class Life:
         def fail(e):
             if not isinstance(e, OutOfBudget):
                 self.notice(f"brain hiccup: {e}")
-        self.submit(Job("think", work, apply, fail))
+        self.call("think", "quick", "routine", prompt, [{"role": "user", "content": "What's on your mind?"}],
+                  apply, fail, wait=False)
 
     def chat(self, text):
         m = self.mind
@@ -624,9 +648,6 @@ class Life:
         prompt = CHAT.format(persona=PERSONA, self=self._self(about=text, n_views=4), note=note)
         history = list(m.s["chat"])
 
-        def work(brain):
-            return brain.think("voice", prompt, history)
-
         def apply(d):
             reply = str(d.get("reply") or "...").strip()
             self.mind.apply(d)
@@ -637,7 +658,7 @@ class Life:
                 self.body.focus, self.body.focus_until = d["focus"], time.time() + 600
             self.body.say(reply, "say")
 
-        if not self.submit(Job("chat", work, apply), "listening..."):
+        if not self.call("chat", "voice", "chat", prompt, history, apply, status="listening..."):
             self.notice("one thing at a time! (still answering)")
         self.body.emote_("?")
 
@@ -648,6 +669,9 @@ class Life:
     REFLECTS_PER_DAY = 3
 
     def _reflect_due(self):
+        if time.time() - getattr(self, "_reflect_tried", 0) < 60:     # the pacer said not yet: try again in a minute
+            return False
+        self._reflect_tried = time.time()
         return ("reflect" not in self.busy and time.time() - self.mind.s.get("last_reflect", 0) > self.REFLECT_GAP
                 and self.daily().get("reflections", 0) < self.REFLECTS_PER_DAY)
 
@@ -656,15 +680,9 @@ class Life:
         sheet and (within the weekly cap) its temperament. See mind.py, 'Its character'."""
         m = self.mind
         moments = "\n".join("- " + t for t in m.s["notable"][-3:])
-        m.s["notable"], m.s["last_reflect"] = [], time.time()
-        self.daily()["reflections"] = self.daily().get("reflections", 0) + 1
-        m.s["reflections_total"] = m.s.get("reflections_total", 0) + 1
         from mind import MOOD_KEYS, SHEET_FIELDS
         prompt = REFLECT.format(persona=PERSONA, self=self._self(), moments=moments, sheet=m.sheet_for_editing(),
                                 fields=", ".join(SHEET_FIELDS), keys=", ".join(k for k in MOOD_KEYS if k != "energy"))
-
-        def work(brain):
-            return brain.think("deep", prompt, [{"role": "user", "content": "Reflect."}])
 
         def apply(r):
             changed = m.update_sheet(r.get("sheet"), self.clock.now().date().isoformat())
@@ -675,17 +693,15 @@ class Life:
                 self.body.say(thought[:160], "think")
                 m.journal("reflected", thought + (f" (changed: {', '.join(changed)})" if changed else ""))
 
-        def fail(e):
-            pass                                          # it'll reflect next time something happens
-        self.submit(Job("reflect", work, apply, fail))
+        if self.call("reflect", "deep", "reflect", prompt, [{"role": "user", "content": "Reflect."}], apply):
+            m.s["notable"], m.s["last_reflect"] = [], time.time()       # (not now: the moments wait)
+            self.daily()["reflections"] = self.daily().get("reflections", 0) + 1
+            m.s["reflections_total"] = m.s.get("reflections_total", 0) + 1
 
     def _bottle_note(self):
         """It fished up a message in a bottle: the AI writes what the note says."""
         m = self.mind
         prompt = BOTTLE.format(persona=PERSONA, self=self._self())
-
-        def work(brain):
-            return brain.think("voice", prompt, [{"role": "user", "content": "Unroll the note."}])
 
         def apply(r):
             who = str(r.get("from") or "someone").strip()[:60]
@@ -709,21 +725,10 @@ class Life:
 
         def fail(e):
             m.event("fished an old bottle out of the pond, but the note inside was too soggy to read")
-        self.submit(Job("bottle", work, apply, fail), "reading a soggy note...")
+        self.call("bottle", "voice", "bottle", prompt, [{"role": "user", "content": "Unroll the note."}], apply, fail,
+                  "reading a soggy note...")
 
     # ---------- works: long pieces and lines of inquiry (works.py) ----------
-    def _works_may_call(self, role, est):
-        """Works spend the tokens the day's routine leaves over (config.WORKS_TOKENS), spread
-        through the working day so the evening isn't starved, and at most one call per model
-        every WORKS_CALL_GAP seconds, well inside Groq's per-minute limits. Sessions when this
-        says no still happen: it mulls the piece over instead."""
-        now = self.clock.now()
-        day_secs = (config.SLEEP_HOUR - config.WAKE_HOUR) * 3600
-        frac = min(1.0, max(0.0, ((now.hour - config.WAKE_HOUR) * 3600 + now.minute * 60 + now.second) / day_secs))
-        spent = self.daily().setdefault("work_tokens", {}).get(role, 0)
-        allowed = config.WORKS_TOKENS.get(role, 0) * frac + config.WORKS_TOKEN_SLACK
-        return spent + est <= allowed and time.time() - self.last_work_call.get(role, 0) >= config.WORKS_CALL_GAP
-
     def _work(self, wid):
         m = self.mind
         w = works.get(m, wid)
@@ -751,19 +756,8 @@ class Life:
         role, prompt, max_tokens = works.prompt(m, w, PERSONA, self._self(compact=st == "notes"), self.world)
         if not role:
             return
-        est = len(prompt) // 3 + max_tokens // 2
-        if not self._works_may_call(role, est):
-            return                                       # mulling it over this time
-        self.last_work_call[role] = time.time()
-        tokens = self.daily().setdefault("work_tokens", {})
-        tokens[role] = tokens.get(role, 0) + est          # booked now, corrected when it comes back
-
-        def work(brain):
-            return brain.think(role, prompt, [{"role": "user", "content": "Get on with it."}], wait=False,
-                               max_tokens=max_tokens, spare=True)
 
         def apply(r):
-            tokens[role] = tokens.get(role, 0) - est + int(r.get("_tokens") or est)
             if works.get(m, wid) is not w or works.stage(w) != st:
                 return
             said = works.apply(m, w, r, self.today(), self.world)
@@ -776,10 +770,11 @@ class Life:
                 self.body.emote_("♪")
 
         def fail(e):
-            tokens[role] = max(0, tokens.get(role, 0) - est)
             if not isinstance(e, (OutOfBudget, BrainError)):
                 self.notice(f"brain hiccup: {e}")
-        self.submit(Job(f"work:{wid}", work, apply, fail))
+        # (when the pacer says not now, it's a session of mulling it over)
+        self.call(f"work:{wid}", role, "works", prompt, [{"role": "user", "content": "Get on with it."}], apply, fail,
+                  max_tokens=max_tokens, spare=True, wait=False)
 
     def _look_up(self, w):
         """Find a source for a line of inquiry: a Wikipedia article fetched in code (feed.look_up),
@@ -828,27 +823,36 @@ class Life:
 
     # ---------- views and pitches (views.py, pitches.py) ----------
     def _deep_call(self, name, prompt, max_tokens, apply_r):
-        """A deep call out of works' share (life._works_may_call). False if there's no room now."""
-        est = len(prompt) // 3 + max_tokens // 2
-        if name in self.busy or not self._works_may_call("deep", est):
-            return False
-        self.last_work_call["deep"] = time.time()
-        tokens = self.daily().setdefault("work_tokens", {})
-        tokens["deep"] = tokens.get("deep", 0) + est
-
-        def work(brain):
-            return brain.think("deep", prompt, [{"role": "user", "content": "Take your time."}], wait=False,
-                               max_tokens=max_tokens, spare=True)
-
-        def apply(r):
-            tokens["deep"] = tokens.get("deep", 0) - est + int(r.get("_tokens") or est)
-            apply_r(r)
-
+        """A deep call from pondering's share (pacer.py). False if now's not the time."""
         def fail(e):
-            tokens["deep"] = max(0, tokens.get("deep", 0) - est)
             if not isinstance(e, (OutOfBudget, BrainError)):
                 self.notice(f"brain hiccup: {e}")
-        return self.submit(Job(name, work, apply, fail))
+        return self.call(name, "deep", "ponder", prompt, [{"role": "user", "content": "Take your time."}], apply_r,
+                         fail, max_tokens=max_tokens, spare=True, wait=False)
+
+    def _review_week(self):
+        """Friday afternoons: it reads back the week's finished works as a critic (works.REVIEW),
+        and what it tells itself goes into its writing prompts next week."""
+        now, m = self.clock.now(), self.mind
+        if now.weekday() != 4 or now.hour < 15 or "review" in self.busy:
+            return
+        year, week, _ = now.date().isocalendar()
+        key = f"{year}-{week}"
+        if m.s.get("reviewed_week") == key or time.time() - getattr(self, "_review_tried", 0) < 600:
+            return
+        self._review_tried = time.time()
+        since = (now.date() - timedelta(days=now.weekday())).isoformat()
+        if len(works.week_pieces(m, since)) < 2:
+            m.s["reviewed_week"] = key                    # not enough to read back this week
+            return
+        prompt = works.review_prompt(m, PERSONA, self._self(compact=True), since)
+
+        def apply(r):
+            said = works.apply_review(m, r, self.today())
+            if said:
+                self.body.say(said, "think")
+        if self._deep_call("review", prompt, 1200, apply):
+            m.s["reviewed_week"] = key
 
     def _ponder(self, want):
         m, day = self.mind, self.today()
