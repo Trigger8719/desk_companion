@@ -29,7 +29,7 @@ FORAGE = {
     "winter": ["winter root", "holly sprig", "icicle", "mushroom"],
     "any":    ["shiny pebble", "snail shell", "lost button", "feather", "stone", "stone", "twig"],
 }
-FOOD = set(CROPS) | {"wild berries", "hazelnut", "mushroom", "wild leek", "winter root"}
+FOOD = set(CROPS) | {"wild berries", "hazelnut", "mushroom", "wild leek", "winter root", "bag of sweets"}
 RAW_FOOD = FOOD | {"fish"}             # what it can cook (fish has to be cooked first)
 # What comes out of the pond on a line (weights; see creature._plan_fish). The bottle has a
 # note in it, written by the AI (life._bottle_note), and becomes a glass jar.

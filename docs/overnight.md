@@ -81,6 +81,15 @@ nothing stuck. The miss: personalities end about 20% closer together than they s
 (soft limits resist extremes, which pulls everyone a little towards the middle). With the
 AI-written character carrying most of the personality now, I left that.
 
+## Longest test
+
+Three creatures for eight simulated weeks with everything in place: no crashes. Two got all
+the way to the tower; each ended with a different set of habits (stargazer, prospector;
+angler, alchemist; tinkerer, alchemist) and passions from nature to "arcane". That run
+turned up two last tweaks, both made: tidying its things crept up to nearly three hours a
+day as it built more (now capped), and coins piled up with nothing to spend them on (it now
+buys only fancies it doesn't have, and a bag of sweets when it's flush).
+
 ## Your creature
 
 Zix's save upgrades cleanly to the new world (tested on a copy). When you're happy, reset

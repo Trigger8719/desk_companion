@@ -17,8 +17,8 @@ HOURS = (10, 15)
 SPOT = (7, 8)                 # the cart, beside the farm path (blocked while it's here)
 WARES = {"string": 3, "glass jar": 4, "rope": 5, "bellows": 9, "a tiny hat": 6, "pumpkin seeds": 2,
          "strawberry seeds": 2, "blueberry seeds": 2, "sunflower seeds": 2, "clay": 1, "feather": 1,
-         "a marble": 3, "a ribbon": 2, "fish hook": 6, "suspicious map": 7}
-ALWAYS = ["string", "glass jar"]                    # the useful basics are always in stock
+         "a marble": 3, "a ribbon": 2, "fish hook": 6, "suspicious map": 7, "bag of sweets": 3}
+ALWAYS = ["string", "glass jar", "bag of sweets"]   # the basics (and a treat) are always in stock
 TREASURE_PRICE = {"gem": 6, "golden carp": 8, "fossil": 5, "suspicious old hat": 3, "old boot": 1,
                   "copper ingot": 3, "iron ingot": 4}
 LINES = ["Finest wares this side of the pond!", "Everything must go. Except me. I stay.",

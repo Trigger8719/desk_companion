@@ -35,7 +35,8 @@ def edible(item):
 # Sessions a day for pastimes with a place of their own, so none can swallow the whole day
 # (the matching quirk gets a couple more). Reading and making things have their own limits.
 DAILY_CAPS = {"fish": (6, "angler"), "cook": (4, "chef"), "mine": (6, "prospector"), "smith": (5, "smith"),
-              "stargaze": (3, "stargazer"), "ride": (3, None), "brew": (5, "alchemist"), "tinker": (4, None)}
+              "stargaze": (3, "stargazer"), "ride": (3, None), "brew": (5, "alchemist"), "tinker": (4, None),
+              "tidy": (4, "tidy")}
 
 STUMBLE_CHANCE = 0.004      # per walk outdoors: it trips over something (see _stumble)
 OUTDOOR = {"explore", "forage", "farm", "gather", "pond"}
@@ -326,7 +327,7 @@ class Creature:
             add("drink", 0.2 + 1.2 * mind.s["boredom"] + 0.8 * max(0, m["silliness"] - 0.4), lambda: self._plan_drink(held))
         things = w.d["decor"] + w.d["builds"]
         if things:
-            add("tidy", 0.15 + 0.05 * len(things), self._plan_tidy)    # rearranging: filler, not art
+            add("tidy", min(0.45, 0.15 + 0.03 * len(things)), self._plan_tidy)    # rearranging: filler, not art
         add("explore", 0.6 + m["curiosity"] * 1.2, self._plan_explore)
         add("pond", 0.5 + m["grumpiness"] * 1.2 + (0.6 if m["happiness"] < 0.35 else 0), self._plan_pond)
         if self.creations_left > 0:
@@ -633,8 +634,11 @@ class Creature:
             wants += [r["item"] for r in m.open_requests() if r["item"] in p["stock"]]
             if not w.seeds():
                 wants += [k for k in p["stock"] if k.endswith(" seeds")][:2]
-            if random.random() < 0.3 + 0.3 * m.mood["silliness"]:            # something it just fancies
-                wants += [k for k in p["stock"] if k in ("a tiny hat", "a marble", "a ribbon", "suspicious map")][:1]
+            if random.random() < 0.3 + 0.3 * m.mood["silliness"]:            # something it just fancies (and hasn't got)
+                wants += [k for k in p["stock"] if k in ("a tiny hat", "a marble", "a ribbon", "suspicious map")
+                          and not w.have(k)][:1]
+            if coins - sum(p["stock"].get(k, 0) for k in wants) >= 8:          # flush: a treat
+                wants += ["bag of sweets"]
             bought = []
             for item in dict.fromkeys(wants):
                 price = p["stock"][item]
