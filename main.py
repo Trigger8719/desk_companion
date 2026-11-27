@@ -13,7 +13,8 @@
 
 Controls: tap the creature to pat it, tap the mailbox (or Gift) to leave a present or
 grant one of its requests, drag things it has built or made to move them, Chat / Enter
-to talk, Info / Tab for its inner life (tap again for its things, then its discoveries), Esc to close, Ctrl+Q to quit.
+to talk, Info / Tab for its inner life (tap again for its things, its discoveries, then its works), Esc to
+close, Ctrl+Q to quit. A white envelope on the mailbox is a letter from it: tap the mailbox to read it.
 """
 
 import argparse
@@ -151,10 +152,13 @@ def main():
                     view.typing = ""
                     view.panel = 0
                 elif ev.key in (pygame.K_TAB, pygame.K_i):
-                    view.panel = (view.panel + 1) % 4
+                    view.panel = (view.panel + 1) % 5
                 elif ev.key == pygame.K_ESCAPE:
                     view.panel = 0
                     view.gift_menu = False
+                    if view.letter:
+                        life.read_letter(view.letter)
+                        view.letter = None
                 elif ev.key == pygame.K_g:
                     view.gift_menu = not view.gift_menu
                 elif ev.key == pygame.K_F11:
@@ -163,7 +167,10 @@ def main():
                 pos = ev.pos
                 b = view.buttons
                 hit = lambda k: b.get(k) and b[k].collidepoint(pos)
-                if view.gift_menu:
+                if view.letter:
+                    life.read_letter(view.letter)
+                    view.letter = None
+                elif view.gift_menu:
                     reqs = life.mind.open_requests()
                     for i, r in enumerate(reqs[:4]):
                         if hit(f"give:{i}"):
@@ -179,11 +186,15 @@ def main():
                 elif hit("info"):
                     view.panel = 0 if view.panel else 1
                 elif view.panel:
-                    view.panel = (view.panel + 1) % 4
+                    view.panel = (view.panel + 1) % 5
                 elif view.creature_hit(life, pos):
                     life.pat()
                 elif view.mailbox_hit(pos):
-                    view.gift_menu = True
+                    unread = [l for l in life.world.d.get("outbox", []) if not l["read"]]
+                    if unread:
+                        view.letter = unread[0]           # a letter from it first; tap again to leave a gift
+                    else:
+                        view.gift_menu = True
                 elif view.thing_at(life, pos):
                     view.dragging, view.drag_pos = view.thing_at(life, pos), pos
             elif ev.type == pygame.MOUSEMOTION and view.dragging:

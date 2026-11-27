@@ -91,7 +91,8 @@ class Renderer:
         self.rain = [(random.uniform(0, SW), random.uniform(0, SH)) for _ in range(90)]
         self.buttons = {}        # name -> rect, for touch
         self.typing = None       # current chat text, or None
-        self.panel = 0           # 0 closed, 1 = its self, 2 = its things, 3 = its discoveries
+        self.panel = 0           # 0 closed, 1 = its self, 2 = its things, 3 = its discoveries, 4 = its works
+        self.letter = None       # a letter from the mailbox, open on screen
         self.gift_menu = False
         self.dragging = None     # a build/decoration being moved by touch
         self.drag_pos = (0, 0)
@@ -1182,6 +1183,10 @@ class Renderer:
         return self._glow_surf
 
     def _mailbox_flag(self, world):
+        if any(not l["read"] for l in world.d.get("outbox", [])):     # a letter for you: white envelope
+            mx, my = MAILBOX[0] * T, MAILBOX[1] * T
+            pygame.draw.rect(self.screen, (245, 245, 240), (mx + 6, my - 6, 14, 9))
+            pygame.draw.lines(self.screen, (150, 140, 130), False, [(mx + 6, my - 6), (mx + 13, my - 1), (mx + 20, my - 6)], 1)
         if world.d["mailbox"]:
             mx, my = MAILBOX[0] * T, MAILBOX[1] * T
             pygame.draw.rect(self.screen, (230, 60, 60), (mx + 24, my - 2, 3, 10))
@@ -1301,6 +1306,8 @@ class Renderer:
             return self._things_panel(life)
         if self.panel == 3:
             return self._discoveries_panel(life)
+        if self.panel == 4:
+            return self._works_panel(life)
         s, m = self.screen, life.mind.s
         surf = pygame.Surface((SW - 40, MAP_H * T - 40), pygame.SRCALPHA)
         surf.fill((25, 22, 32, 230))
@@ -1428,6 +1435,83 @@ class Renderer:
             y += 8
         hint = self.small.render("Tap to close", True, (160, 150, 170))
         s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
+
+    def _works_panel(self, life):
+        """Its works (works.py): what it's on, how keen it is, its ideas and what it's finished."""
+        import works
+        s, mind = self.screen, life.mind
+        surf = pygame.Surface((SW - 40, MAP_H * T - 40), pygame.SRCALPHA)
+        surf.fill((25, 22, 32, 230))
+        s.blit(surf, (20, 20))
+        x, y = 34, 30
+
+        def line(text, font=None, col=(240, 235, 225), width=350, most=3):
+            nonlocal y
+            for l in self.wrap(text, font or self.small, width)[:most]:
+                s.blit((font or self.small).render(l, True, col), (x, y))
+                y += (font or self.small).get_height() + 1
+        d, share, want = works.drive(mind), works.busy_share(mind), works.target(mind)
+        mood = "itching to get on with something" if d > 0.7 else "happy to laze for a bit" if d < 0.3 else "pottering"
+        line("Works", self.font, (255, 220, 150))
+        line(f"{mood}: busy {share:.0%} of the last hour or so (it likes about {want:.0%})", col=(200, 190, 210))
+        y += 4
+        on = works.active(mind)
+        for w in on:
+            at, n = w["at"], len(w["stages"])
+            line(f"{w['kind'].title()}: '{w['title']}'", col=(180, 240, 180))
+            pygame.draw.rect(s, (70, 60, 80), (x, y + 4, 90, 7))
+            pygame.draw.rect(s, (120, 200, 140), (x, y + 4, int(90 * at / max(1, n)), 7))
+            s.blit(self.small.render(f"{at}/{n}  next: {works.label(w)}"[:52], True, (200, 190, 210)), (x + 98, y))
+            y += self.small.get_height() + 2
+            for l in works.excerpt(w, 3):
+                line(l, col=(225, 215, 195), most=1)
+            y += 6
+        if not on:
+            line("nothing on the go right now", col=(160, 150, 170))
+            y += 6
+        line("Ideas", self.font, (255, 220, 150))
+        for i in sorted(works.ideas(mind), key=lambda i: -i["t"])[:6]:
+            line(f"{i['kind']}: {i['about']}", col=(220, 215, 225), most=1)
+        if not works.ideas(mind):
+            line("none yet", col=(160, 150, 170))
+        x, y = 410, 30
+        line("Finished", self.font, (255, 220, 150), width=360)
+        done = [w for w in works.works(mind) if w["status"] == "done"][::-1]
+        for w in done[:9]:
+            line(f"{w['kind'] if w['kind'] != 'thread' else 'inquiry'} '{w['title']}' ({w.get('finished', '')[5:]})",
+                 col=(220, 215, 225), width=360, most=1)
+            if w.get("finding") or w.get("blurb"):
+                line(w.get("finding") or w.get("blurb"), col=(170, 160, 180), width=350, most=1)
+        if not done:
+            line("nothing yet", col=(160, 150, 170))
+        unread = sum(not l["read"] for l in life.world.d.get("outbox", []))
+        if unread:
+            y += 6
+            line(f"{unread} letter{'s' if unread > 1 else ''} for you in the mailbox", col=(250, 220, 120))
+        hint = self.small.render("Saved in creations/  ·  tap to close", True, (160, 150, 170))
+        s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
+
+    def _letter(self, life):
+        """A letter it posted, opened from the mailbox."""
+        if not self.letter:
+            return
+        l = self.letter
+        w, h = 520, MAP_H * T - 60
+        x0, y0 = (SW - w) // 2, 30
+        pygame.draw.rect(self.screen, (238, 228, 205), (x0, y0, w, h), border_radius=4)
+        pygame.draw.rect(self.screen, (170, 150, 120), (x0, y0, w, h), 2, border_radius=4)
+        y = y0 + 14
+        head = f"To {l['to']}  ·  {l['day']}"
+        self.screen.blit(self.small.render(head, True, (110, 90, 70)), (x0 + 18, y))
+        y += self.small.get_height() + 8
+        for para in l["text"].splitlines():
+            for ln in self.wrap(para, self.font, w - 40) or [""]:
+                if y > y0 + h - 36:
+                    break
+                self.screen.blit(self.font.render(ln, True, (50, 40, 35)), (x0 + 18, y))
+                y += self.font.get_height() + 2
+        hint = self.small.render("tap to fold it up", True, (130, 110, 90))
+        self.screen.blit(hint, (x0 + w - 16 - hint.get_width(), y0 + h - 22))
 
     def _things_panel(self, life):
         s, mind, w = self.screen, life.mind, life.world
@@ -1592,6 +1676,7 @@ class Renderer:
         self._toast(life)
         self._chat_box()
         self._panel(life)
+        self._letter(life)
         self._hud(life)
         self._gift_menu(life)
 

@@ -8,6 +8,7 @@ back on the main thread. So the world never freezes while it thinks.
 import json
 import queue
 import random
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -17,6 +18,7 @@ import crafting
 import discovery
 import feed
 import sleep
+import works
 from brain import BrainError, OfflineBrain, OutOfBudget
 from creature import Creature
 from library import Library
@@ -53,6 +55,8 @@ Decide what's on your mind. Respond with ONLY a JSON object:
   "build": a recipe you know that you want to work towards next, or null
   "request": {{"item": ..., "qty": 1-5, "reason": short}} if you truly want Aaron to bring you
              something, or null ({requests_left} requests left today; don't waste them)
+  "idea": {{"kind": "story", "poem", "essay", "letter" or "question", "about": one sentence}} if something
+          has given you an idea for a piece of writing or a question to look into properly, or null
   "mood_shift": small changes, e.g. {{"happiness": 0.05}}"""
 
 REFLECT = """{persona}
@@ -178,6 +182,7 @@ class Life:
         self.last_save = time.time()
         self.wake_pending = False
         self.latest_creation = None
+        self.last_work_call = {}          # role -> when a work last used it (WORKS_CALL_GAP)
         if threaded:
             threading.Thread(target=self._worker, daemon=True).start()
         self._boot()
@@ -275,6 +280,7 @@ class Life:
             s["workdays_lived"] += 1
             self._lapse_requests(today)
         s["last_awake_day"] = today.isoformat()
+        works.tidy(self.mind, today.isoformat())
         self.mind.s["mood"]["energy"] = max(self.mind.mood["energy"], 0.85)
         for n in news:
             self.mind.event(n)
@@ -384,6 +390,9 @@ class Life:
             if self.body.wants_read:
                 book_id, self.body.wants_read = self.body.wants_read, None
                 self._research(book_id)
+            if self.body.wants_work:
+                wid, self.body.wants_work = self.body.wants_work, None
+                self._work(wid)
         self.body.reads_left = self.mind.reads_per_day() - self.daily()["reads"]
         self.body.creations_left = self.creation_allowance() - self.daily()["creations"]
         if awake and not self.body.asleep_for_night and self.mind.s["name"]:
@@ -466,6 +475,9 @@ class Life:
                 r["status"] = "lapsed"
                 self.mind.nudge(happiness=-0.08, grumpiness=0.08)
                 self.mind.event(f"Aaron never brought me the {r['item']} I asked for", "request")
+                if random.random() < 0.5:
+                    works.add_idea(self.mind, "letter", f"tell Aaron how you feel about never getting the {r['item']}",
+                                   "request")
                 proj = crafting.get(self.mind.s.get("project"))
                 if proj and r["item"] in proj["materials"] and not (self.mind.s.get("project_work") or {}).get("laid"):
                     self.mind.s["project"] = None
@@ -511,6 +523,7 @@ class Life:
             q = d.get("question")
             if isinstance(q, str) and q.strip() and q.lower() not in ("null", "none"):
                 self.mind.event(f"wondered: {q.strip()[:120]}")
+                works.add_idea(self.mind, "thread", q, "reading", book.tags[-1] if book.tags else None)
             say = str(d.get("say") or "").strip()
             thought = str(d.get("thought") or "").strip()
             if say:
@@ -527,7 +540,8 @@ class Life:
         self.submit(Job("research", work, apply, fail), "reading...")
 
     def _think(self):
-        self.next_think = time.time() + self.brain.think_interval(self.seconds_left_today())
+        works_left = max(0, config.WORKS_TOKENS["quick"] - self.daily().get("work_tokens", {}).get("quick", 0))
+        self.next_think = time.time() + self.brain.think_interval(self.seconds_left_today(), keep=works_left)
         if self.recent_events_seen > len(self.mind.s["today"]):   # day was condensed by sleep
             self.recent_events_seen = 0
         events = self.mind.s["today"][self.recent_events_seen:]
@@ -565,6 +579,9 @@ class Life:
             req = d.get("request")
             if isinstance(req, dict) and req.get("item"):
                 self.request(req["item"], req.get("qty", 1), req.get("reason", ""))
+            idea = d.get("idea")
+            if isinstance(idea, dict):
+                works.add_idea(self.mind, idea.get("kind", ""), idea.get("about"), "thought")
             say = str(d.get("say") or "").strip()
             thought = str(d.get("thought") or "").strip()
             if say:
@@ -687,6 +704,126 @@ class Life:
             m.event("fished an old bottle out of the pond, but the note inside was too soggy to read")
         self.submit(Job("bottle", work, apply, fail), "reading a soggy note...")
 
+    # ---------- works: long pieces and lines of inquiry (works.py) ----------
+    def _works_may_call(self, role, est):
+        """Works spend the tokens the day's routine leaves over (config.WORKS_TOKENS), spread
+        through the working day so the evening isn't starved, and at most one call per model
+        every WORKS_CALL_GAP seconds, well inside Groq's per-minute limits. Sessions when this
+        says no still happen: it mulls the piece over instead."""
+        now = self.clock.now()
+        day_secs = (config.SLEEP_HOUR - config.WAKE_HOUR) * 3600
+        frac = min(1.0, max(0.0, ((now.hour - config.WAKE_HOUR) * 3600 + now.minute * 60 + now.second) / day_secs))
+        spent = self.daily().setdefault("work_tokens", {}).get(role, 0)
+        allowed = config.WORKS_TOKENS.get(role, 0) * frac + config.WORKS_TOKEN_SLACK
+        return spent + est <= allowed and time.time() - self.last_work_call.get(role, 0) >= config.WORKS_CALL_GAP
+
+    def _work(self, wid):
+        m = self.mind
+        w = works.get(m, wid)
+        if not w or w["status"] != "active" or f"work:{wid}" in self.busy:
+            return
+        st, day = works.stage(w), self.today()
+        if st == "post":
+            letter = {"id": wid, "to": w.get("to") or "Aaron", "title": w["title"],
+                      "text": (w["parts"][-1].get("text") if w["parts"] else "") or "", "day": day, "read": False}
+            self.world.d.setdefault("outbox", []).append(letter)
+            del self.world.d["outbox"][:-8]
+            works.advance(w, day)
+            works.finished(m, w)
+            works.save(m, w)
+            self.body.say(random.choice(["Posted. Aaron had better read it.", "There. It's in the mailbox.",
+                                         f"A letter for {letter['to']}!"]), "say")
+            self.body.emote_("♪")
+            return
+        if st == "lookup":
+            return self._look_up(w)
+        role, prompt, max_tokens = works.prompt(m, w, PERSONA, self._self(compact=st == "notes"))
+        if not role:
+            return
+        est = len(prompt) // 3 + max_tokens // 2
+        if not self._works_may_call(role, est):
+            return                                       # mulling it over this time
+        self.last_work_call[role] = time.time()
+        tokens = self.daily().setdefault("work_tokens", {})
+        tokens[role] = tokens.get(role, 0) + est          # booked now, corrected when it comes back
+
+        def work(brain):
+            return brain.think(role, prompt, [{"role": "user", "content": "Get on with it."}], wait=False,
+                               max_tokens=max_tokens, spare=True)
+
+        def apply(r):
+            tokens[role] = tokens.get(role, 0) - est + int(r.get("_tokens") or est)
+            if works.get(m, wid) is not w or works.stage(w) != st:
+                return
+            said = works.apply(m, w, r, self.today())
+            works.save(m, w)
+            if said:
+                self.body.say(said, "think")
+            if w["status"] == "done":
+                self.latest_creation = (w["kind"], w["title"], "\n\n".join(p.get("text", "") for p in w["parts"])[-600:])
+                self.body.say(f"Finished my {w['kind'] if w['kind'] != 'thread' else 'inquiry'}! \"{w['title']}\"", "say")
+                self.body.emote_("♪")
+
+        def fail(e):
+            tokens[role] = max(0, tokens.get(role, 0) - est)
+            if not isinstance(e, (OutOfBudget, BrainError)):
+                self.notice(f"brain hiccup: {e}")
+        self.submit(Job(f"work:{wid}", work, apply, fail))
+
+    def _look_up(self, w):
+        """Find a source for a line of inquiry: a Wikipedia article fetched in code (feed.look_up),
+        on its own thread; offline, or with the feed off, a book from its own shelf."""
+        m, wid, query = self.mind, w["id"], w["query"] or w["idea"]
+        day = self.today()
+        used = [n["source"] for n in w["notes"]]
+
+        def found(src):
+            if works.get(m, wid) is not w or works.stage(w) != "lookup":
+                return
+            if not src:
+                w["query"] = w["idea"] if w["query"] != w["idea"] else None
+                if not w["query"] or w["lookups"] >= 6:
+                    w["stages"][w["at"]:] = ["writeup"] if w["notes"] else []
+                    if not w["notes"]:
+                        w["status"] = "set aside"
+                        m.event(f"couldn't find anything about '{w['idea']}', so I gave up on it")
+                return
+            w["lookups"] += 1
+            w["source"] = src
+            works.advance(w, day)
+            m.event(f"looked up '{query}' and found '{src['title']}'", "read")
+            self.body.say(random.choice([f"'{src['title']}'. Promising.", "Aha. A source.", "Let's see, then."]), "think")
+
+        if isinstance(self.brain, OfflineBrain) or not config.FEED_ENABLED:
+            words = [x for x in re.findall(r"[a-z]{4,}", query.lower())]
+            books = [b for b in self.library.books() if b.title not in used]
+            def match(b):
+                text = " ".join(b.tags + [b.title.lower()])
+                return sum(x in text for x in words) + random.random() * 0.5
+            best = max(books, key=match, default=None)
+            found({"title": best.title, "text": best.text, "url": None} if best else None)
+            return
+        if "feed" in self.busy:
+            return
+        job = Job("feed", lambda brain: feed.look_up(query, used), found, lambda e: print(f"look-up: {e}"))
+        self.busy.add(job.name)
+
+        def run():
+            try:
+                self.results.put((job, job.work(None), None))
+            except Exception as e:
+                self.results.put((job, None, e))
+        threading.Thread(target=run, daemon=True).start()
+
+    def read_letter(self, letter):
+        """Aaron opened a letter it posted."""
+        if letter.get("read"):
+            return
+        letter["read"] = True
+        self.mind.s["last_interaction"] = time.time()
+        self.mind.nudge(happiness=0.08, grumpiness=-0.04)
+        self.mind.event(f"Aaron read my letter '{letter['title']}'", "gift")
+
     def _create(self):
         m, d = self.mind, self.daily()
         if d["creations"] >= self.creation_allowance():
@@ -783,6 +920,8 @@ class Life:
             return False
         item = item or random.choice(self.GIFTS)
         self.world.d["mailbox"].append({"item": item, "qty": qty})
+        if random.random() < 0.4:
+            works.add_idea(self.mind, "letter", f"thank Aaron for the {item} (or have a word about it)", "gift")
         self.notice(f"You left {qty} {item} in the mailbox" if qty > 1 else f"You left {item} in the mailbox")
         self.mind.s["last_interaction"] = time.time()
         return True

@@ -58,6 +58,7 @@ from world import Clock
 _feel, _dull, _range, _mean, _temper = {}, {}, {}, {}, []
 _birth = {}                  # its temperament when the run started
 _area = {}                   # day -> {area: minutes awake there}, and whether the woods were open
+_time = {}                   # day -> {activity: minutes awake on it} (all of it, not just the last week)
 TRAITS = ["happiness", "grumpiness", "silliness", "curiosity"]      # temperament minus energy
 TARGETS = {"off_farm": 0.25, "pinned_nights": 3, "pinned_edge": 0.05, "happiness_swing": 0.25,
            "distinct": 0.25, "ignored_grumpier": 0.1}
@@ -112,9 +113,16 @@ def _row(life, day_iso):
     places = ", ".join(f"{k} {v / total:.0%}" for k, v in sorted(here.items(), key=lambda kv: -kv[1])) or "-"
     temper = "  ".join(f"{k[:5]} {s['temperament'][k]:.2f}" for k in TRAITS)
     day = datetime.fromisoformat(day_iso)
+    lounge = _lounge_share(_time.get(day_iso, {}))
+    ws = [w for w in s.get("works", []) if w.get("finished") == day_iso]
+    on = [w for w in s.get("works", []) if w["status"] == "active"]
     return (f"\n{day:%a %d %b}  (workday {s['workdays_lived']})\n"
             f"  time:      {top}   (minutes, how it felt -1..1)\n"
             f"  places:    {places}   (share of its waking time)\n"
+            f"  lounging:  {lounge:.0%} of its waking time   works finished: "
+            f"{', '.join(w['kind'] for w in ws) or 'none'}   on the go: "
+            f"{', '.join(w['kind'] + ' ' + str(w['at']) + '/' + str(len(w['stages'])) for w in on) or 'nothing'}"
+            f"   ideas: {len(s.get('ideas', []))}\n"
             f"  got dull:  {', '.join(f'{k} x{n}' for k, n in sorted(dull.items(), key=lambda kv: -kv[1])) or 'nothing'}\n"
             f"  skills:    {skills}\n"
             f"  quirks:    {', '.join(s['quirks']) or 'none'}   passions: {', '.join(s.get('passions', [])) or 'none'}"
@@ -131,6 +139,53 @@ def _row(life, day_iso):
             f"creations: {len(s['creations'])}   books read: {len(s['reading'])}   crops: {len(w.get('crops', []))}\n"
             f"  mood:      {mood}   (lowest-highest while awake)\n"
             f"  temper:    {temper}   (its baseline personality)")
+
+
+def _lounge_share(minutes):
+    from mind import LOUNGE_TIME
+    total = sum(minutes.values())
+    return sum(v for k, v in minutes.items() if k in LOUNGE_TIME) / total if total else 0.0
+
+
+def _report_time_and_tokens(life, brain):
+    """Where its waking time went over the whole run, what it made, and what a real day's
+    models would have spent (the offline brain's estimates; see OfflineBrain.estimate)."""
+    total = {}
+    for day in _time.values():
+        for k, v in day.items():
+            total[k] = total.get(k, 0) + v
+    all_min = sum(total.values()) or 1
+    print(f"\nLounging: {_lounge_share(total):.0%} of its waking time over the run "
+          f"(by week: {', '.join(f'{_lounge_share(w):.0%}' for w in _weeks())})")
+    print("  " + ", ".join(f"{k} {v / all_min:.0%}" for k, v in sorted(total.items(), key=lambda kv: -kv[1])
+                           if v / all_min >= 0.005))
+    from collections import Counter
+    done = Counter(w["kind"] for w in life.mind.s.get("works", []) if w["status"] == "done")
+    print(f"Works finished: {', '.join(f'{n} {k}' for k, n in done.items()) or 'none'}"
+          f"   letters posted: {len(life.world.d.get('outbox', []))}")
+    workdays = [d for d, u in brain.usage.items() if sum(u.values()) > 2000]
+    if workdays:
+        print("Tokens a real day would use (estimated), per workday: " + "   ".join(
+            f"{r} avg {sum(brain.usage[d].get(r, 0) for d in workdays) / len(workdays) / 1000:.0f}k "
+            f"max {max(brain.usage[d].get(r, 0) for d in workdays) / 1000:.0f}k "
+            f"(daytime peak {brain.peak.get(r, 0) / 1000:.1f}k/min)" for r in ("quick", "voice", "deep")))
+        print("  busiest minutes: " + "   ".join(f"{r}: {brain.peak_calls[r]}" for r in ("quick", "voice", "deep")
+                                                 if r in brain.peak_calls))
+        print(f"  of {config.DEFAULT_LIMITS['tpd'] // 1000}k a day and {config.DEFAULT_LIMITS['tpm'] // 1000}k "
+              f"a minute per model on the free plan")
+
+
+def _weeks():
+    days = sorted(_time)
+    return [_merge(_time[d] for d in days[i:i + 5]) for i in range(0, len(days), 5)]
+
+
+def _merge(dicts):
+    out = {}
+    for d in dicts:
+        for k, v in d.items():
+            out[k] = out.get(k, 0) + v
+    return out
 
 
 def _distance(a, b):
@@ -203,6 +258,13 @@ def diversity(days=28, seed=1, n=8):
         (end >= start, f"personalities spread out: {start:.2f} apart on average at birth, {end:.2f} at the end"),
         (not stuck, "no trait stuck at an edge" + (f" (stuck: seeds {', '.join(stuck)})" if stuck else "")),
     ]
+    shares = {}
+    for r in results:
+        for k, v in r.get("pastimes", {}).items():
+            shares[k] = shares.get(k, 0) + v / len(results)
+    print("\nTypical pastime shares (for sleep.TYPICAL_PASTIMES): {" + ", ".join(
+        f'"{k}": {v:.3f}' for k, v in sorted(shares.items(), key=lambda kv: -kv[1])) + "}")
+    print("Lounging: " + ", ".join(f"{r.get('lounging', 0):.0%}" for r in results))
     print("\nDiversity targets:")
     for ok, text in checks:
         print(f"  {_mark(ok)} {text}")
@@ -229,7 +291,18 @@ def _summary(life, you, seed):
             "sheet": dict(s.get("sheet") or {}), "sheet_edits": len(s.get("sheet_log", [])),
             "reflections": s.get("reflections_total", 0),
             "off_farm": _off_farm(), "pinned_nights": pinned, "happiness_swing": statistics.median(swings) if swings else 0.0,
-            "grumpiness_awake": statistics.mean(grump) if grump else 0.0}
+            "grumpiness_awake": statistics.mean(grump) if grump else 0.0,
+            "lounging": _lounge_share(_merge(_time.values())), "pastimes": _pastimes()}
+
+
+def _pastimes():
+    """Each pastime's share of its pastime time (sleep.BECOMES), over the whole run: what
+    sleep.TYPICAL_PASTIMES holds for a typical creature (--diversity prints the average)."""
+    from sleep import BECOMES
+    total = _merge(_time.values())
+    spent = {k: v for k, v in total.items() if k in BECOMES}
+    whole = sum(spent.values()) or 1
+    return {k: round(v / whole, 3) for k, v in spent.items()}
 
 
 def _off_farm():
@@ -350,7 +423,7 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
     from life import Life
 
     problems = []
-    brain = OfflineBrain(delay=0, think_every=(150, 450))     # about a real model's pace
+    brain = OfflineBrain(delay=0, think_every=(config.MIN_THINK_SECONDS, config.MAX_THINK_SECONDS))   # paced like the real one
     from life import Life as _L
     _L.SAVE_EVERY = 600                                        # pretend seconds: saving is the slow part
     life = Life(brain, SimClock(pretend), threaded=False)
@@ -401,6 +474,9 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
                 where = life.world.area_of(life.body.x, life.body.y) or "?"
                 a["minutes"][where] = a["minutes"].get(where, 0) + dt / 60
                 a["woods_open"] = a["woods_open"] or life.world.is_open("woods")
+                tm = _time.setdefault(now.date().isoformat(), {})
+                key = life.body.doing or "dithering"
+                tm[key] = tm.get(key, 0) + dt / 60
             if you == "requests" and life.awake_time() and visit_day != now.date():
                 if random.random() < DAY_STEP / 3600 / 6:     # sometime in the day, about once
                     visit_day = now.date()
@@ -441,6 +517,7 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
     print(f"\n{s['name']} after {days} days: {s['workdays_lived']} workdays, {len(s['creations'])} creations, "
           f"{len(s['diary'])} diary entries, {len(s['dreams'])} dreams.  "
           f"Took {real_clock() - began:.0f}s.")
+    _report_time_and_tokens(life, brain)
     sm = _summary(life, you, seed)
     _print_summary(sm)
     if summary_path:

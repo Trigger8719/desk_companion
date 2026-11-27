@@ -271,14 +271,16 @@ class GroqBrain:
                 p["reasoning_format"] = "hidden"
         return p
 
-    def think(self, role, system, messages, wait=True, max_tokens=None):
-        """Ask for a JSON object. Respects budgets; may overflow to another model."""
+    def think(self, role, system, messages, wait=True, max_tokens=None, spare=False):
+        """Ask for a JSON object. Respects budgets; may overflow to another model.
+        spare=True (works.py: spending what's left over) keeps the deep model's reserve
+        for sleep and dreams even on a deep call."""
         max_tokens = max_tokens or config.MAX_TOKENS.get(role, 900)
         est = (len(system) + sum(len(m["content"]) for m in messages)) // 3 + max_tokens // 2
         last_error = None
         for model in self._candidates(role):
             # The deep model keeps a reserve for sleep and dreams.
-            reserve = config.DEEP_RESERVE_TOKENS if (model == self.roles.get("deep") and role != "deep") else 0
+            reserve = config.DEEP_RESERVE_TOKENS if (model == self.roles.get("deep") and (role != "deep" or spare)) else 0
             try:
                 delay = self.budget.check(model, est, reserve)
             except OutOfBudget as e:
@@ -335,14 +337,15 @@ class GroqBrain:
         out["_model"], out["_tokens"] = model, tokens
         return out
 
-    def think_interval(self, seconds_left_today):
-        """Gap between routine thoughts so the quick model's budget lasts the day.
-        Chats use the voice model, so they don't eat into this."""
+    def think_interval(self, seconds_left_today, keep=0):
+        """Gap between routine thoughts so the quick model's budget lasts the day, leaving
+        `keep` tokens for what else is due on it today (works' notes). Chats use the voice
+        model, so they don't eat into this."""
         model = self.roles.get("quick")
         if not model:
             return config.MAX_THINK_SECONDS
         reserve = config.DEEP_RESERVE_TOKENS if model == self.roles.get("deep") else 0
-        calls_left = max(1, self.budget.tokens_left(model, reserve) / 1600)
+        calls_left = max(1, (self.budget.tokens_left(model, reserve) - keep) / 1600)
         return max(config.MIN_THINK_SECONDS, min(config.MAX_THINK_SECONDS, seconds_left_today / calls_left))
 
     def status(self):
@@ -368,6 +371,37 @@ class OfflineBrain:
         self.think_every = think_every   # seconds between routine thoughts (low, high)
         self.mind = None                 # set by the simulation: then it answers like a real model
                                          # would for *this* creature, not at random
+        self.usage = {}                  # day -> role -> tokens a real model would have used (estimated)
+        self.peak = {}                   # role -> most tokens in any one minute of the working day
+        self._minute = {}                # role -> (minute, tokens so far, which calls)
+        self.peak_calls = {}             # role -> when the busiest minute was, and what was in it
+
+    MARKS = ["WRITING: PLAN", "WRITING: PART", "WRITING: LETTER", "WRITING: FINISH", "INQUIRY: NOTES",
+             "INQUIRY: WRITE-UP", "READING.", "A MOMENT TO REFLECT", "NIGHTLY", "WEEKEND DREAM", "EVOLVE",
+             "WEEKEND IDENTITY REVIEW", "MAKE SOMETHING", "RESEARCH.", "A MESSAGE IN A BOTTLE", "NAME YOURSELF"]
+
+    @staticmethod
+    def estimate(system, messages, max_tokens):
+        """Tokens a real call like this would use: the prompt (about 3.6 characters a token)
+        plus about 30% of the room given for the reply (real gpt-oss and qwen calls, hidden
+        reasoning included, used 15-30%: this errs on the high side)."""
+        return int((len(system) + sum(len(m["content"]) for m in messages)) / 3.6 + 0.3 * max_tokens)
+
+    def _count(self, role, tokens, system=""):
+        from datetime import datetime
+        now = datetime.fromtimestamp(time.time())
+        day = self.usage.setdefault(now.date().isoformat(), {})
+        day[role] = day.get(role, 0) + tokens
+        if not config.WAKE_HOUR <= now.hour < config.SLEEP_HOUR:
+            return                       # night's sleep calls queue behind Budget.check's per-minute limit
+        stamp = now.strftime("%Y%m%d%H%M")
+        m, n, what = self._minute.get(role, (None, 0, []))
+        mark = next((k for k in self.MARKS if k in system), "THINK")
+        n, what = (n + tokens, what + [mark]) if m == stamp else (tokens, [mark])
+        self._minute[role] = (stamp, n, what)
+        if n > self.peak.get(role, 0):
+            self.peak[role] = n
+            self.peak_calls[role] = f"{now:%a %H:%M} " + ", ".join(what)
 
     def setup(self):
         return "offline brain (no API calls)"
@@ -375,8 +409,14 @@ class OfflineBrain:
     def list_models(self):
         return ["offline"]
 
-    def think_interval(self, seconds_left_today):
-        return random.uniform(*self.think_every)
+    def think_interval(self, seconds_left_today, keep=0):
+        """Paced like the real brain: the quick model's day (as the estimates add up) spread
+        over the rest of the day, less what's kept for works. think_every bounds it."""
+        from datetime import datetime
+        used = self.usage.get(datetime.fromtimestamp(time.time()).date().isoformat(), {}).get("quick", 0)
+        left = config.DEFAULT_LIMITS["tpd"] * config.BUDGET_SAFETY - used - keep
+        gap = seconds_left_today / max(1, left / 1600)
+        return max(self.think_every[0], min(self.think_every[1], gap * random.uniform(0.8, 1.2)))
 
     def status(self):
         return {r: ("offline", 1.0) for r in self.roles}
@@ -430,11 +470,44 @@ class OfflineBrain:
                     out[tag] = out.get(tag, 0) + 0.15
         return dict(list(out.items())[:5])
 
-    def think(self, role, system, messages, wait=True, max_tokens=None):
+    def think(self, role, system, messages, wait=True, max_tokens=None, spare=False):
         out = self._fake(system)
+        tokens = self.estimate(system, messages, max_tokens or config.MAX_TOKENS.get(role, 900))
+        self._count(role, tokens, system)
         payload = {"model": "offline", "messages": [{"role": "system", "content": system}] + messages}
-        log_call(role, "offline", payload, parsed=out, secs=self.delay)
+        log_call(role, "offline", payload, parsed=out, tokens=tokens, secs=self.delay)
+        out["_tokens"] = tokens
         return out
+
+    def _fake_work(self, system, t):
+        """Canned answers for works.py's prompts, shaped like a real model's."""
+        if "WRITING: PLAN" in system:
+            n = int(re.search(r"\[(\d+) short lines", system).group(1)) if re.search(r"\[(\d+) short lines", system) else 3
+            return {"title": f"The {t} affair", "topic": t, "premise": f"Something odd happens with {t}.",
+                    "outline": [f"part {i + 1}: {random.choice(['trouble', 'a twist', 'a chase', 'a nap', 'the truth'])}"
+                                for i in range(n)], "thought": "This one's going to be good."}
+        if "WRITING: PART" in system:
+            return {"text": f"And then {t} did the unthinkable. " * random.randint(4, 12),
+                    "summary": f"{t} does something unthinkable", "thought": "Hm. Not bad."}
+        if "WRITING: LETTER" in system:
+            return {"to": random.choice(["Aaron", "Aaron", "the moon", "the ducks"]), "title": f"about {t}",
+                    "text": f"Dear you,\n\nI have been thinking about {t}. That is all.\n\nYours, me",
+                    "thought": "Sent with feeling."}
+        if "WRITING: FINISH" in system:
+            return {"text": f"And {t} was never the same again.", "blurb": f"A tale of {t}.",
+                    "thought": "Done!", "next_idea": {"kind": random.choice(["story", "question", "poem"]),
+                                                    "about": f"what happened to {t} afterwards"}
+                    if random.random() < 0.5 else None}
+        if "INQUIRY: NOTES" in system:
+            return {"note": f"It says something about {t}, I think.", "answer_so_far": f"It's {t}, probably.",
+                    "next": f"{t} history" if random.random() < 0.6 else None,
+                    "wonder": f"does {t} know about this?" if random.random() < 0.4 else None, "thought": "Hmm!"}
+        if "INQUIRY: WRITE-UP" in system:
+            return {"title": f"On {t}, conclusively", "topic": t,
+                    "content": f"I asked a question. I looked into it. It was {t} all along. " * 5,
+                    "finding": f"{t} explains more than you'd think.",
+                    "follow_ups": [f"but what about {random.choice(self.THINGS)}?"], "thought": "Science!"}
+        return None
 
     VOICES = {"sarcastic": "deadpan, slow sighs, compliments that are secretly insults",
               "curmudgeon": "grand complaints, long words, outraged at small things",
@@ -471,6 +544,9 @@ class OfflineBrain:
         t = random.choice(self.THINGS)
         if self.mind and self.mind.s.get("passions") and random.random() < 0.6:
             t = random.choice(self.mind.s["passions"])     # a real model leans on what it loves
+        work = self._fake_work(system, t)
+        if work:
+            return work
         if "NAME YOURSELF" in system:
             manner = next((m for m in self.VOICES if m in system), "irreverent")
             return {"name": random.choice(["Pib", "Wobble", "Nib", "Sprocket"]),

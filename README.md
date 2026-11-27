@@ -31,9 +31,10 @@ keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
 | `--simulate 7` | fast-forward a week offline with no window and print how it grew (see below) |
 
 **Touch / keys:** tap the creature to pat it · tap the mailbox or **Gift** (or G) to grant
-one of its requests or leave a surprise · drag anything it has built or made to move it ·
+one of its requests or leave a surprise (a white envelope on the mailbox means it has posted
+you a letter: the first tap opens that) · drag anything it has built or made to move it ·
 **Chat** or Enter to talk · **Info** or Tab for its inner life, tap again for its skills,
-interests and belongings · Ctrl+Q quits.
+interests and belongings, its discoveries, then its works · Ctrl+Q quits.
 
 ## Its day
 
@@ -60,7 +61,7 @@ interests and belongings · Ctrl+Q quits.
 
 It changes a lot over time, and mostly from what it actually does:
 
-- **Skills** (farming, foraging, building, art, research) level up with practice.
+- **Skills** (farming, foraging, building, art, writing, research and more) level up with practice.
   Skill levels open up its recipe trees (below); art and research levels make its
   creations bigger.
 - **Interests** (activities like building or reading, and subjects like bees or the moon)
@@ -68,11 +69,12 @@ It changes a lot over time, and mostly from what it actually does:
   what the day was spent on moves the way it *felt* (see below), and the sleep model adds
   what the day sparked.
 - **Habits become quirks.** Only things with substance count: farming, foraging, building,
-  reading, making things and eating. Wandering about, lounging at home, tidying and sitting
+  reading, making things, writing, inquiring and eating. Wandering about, lounging at home, tidying and sitting
   by the pond fill most of every creature's day on a small farm, so they'd make every
   creature the same. If one of those is among its top two (3+ minutes) on 3 of the last 5
   days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming →
-  `green_thumb`, foraging → `hoarder`, making things → `artist`, eating → `gourmand`). A habit
+  `green_thumb`, foraging → `hoarder`, making things → `artist`, eating → `gourmand`, writing →
+  `scribbler`, inquiring → `scholar`). A habit
   quirk whose activity it barely does 4 days out of 5 fades away. Other quirks (`dancer`,
   `homebody`, `chatterbox`...) come at birth or from the weekend dream.
 - **Temperament shapes what it reaches for.** Curious creatures read and forage more,
@@ -191,6 +193,49 @@ something it does (`areas.py`):
 
 Screenshots of each place are in `docs/screenshots/`.
 
+## Works: writing and finding things out
+
+Most of a creature's pastimes last a minute or two. **Works** last days (`works.py`):
+
+- **Writing:** stories in 3-5 chapters, poems (drafted, then revised), essays in parts, and
+  **letters**: to you mostly, sometimes to the moon or the ducks. It walks a finished letter
+  to the mailbox; a white envelope shows on it, and tapping the mailbox opens the letter.
+  It's pleased when you've read it.
+- **Lines of inquiry:** it follows a question of its own. It looks something up, makes notes,
+  follows up what the notes raise, and after 2-4 sources writes up a little paper with a
+  finding (which feeds its later thinking) and new questions. Looking things up fetches a
+  Wikipedia article **in code**: the model only ever names a search phrase and never touches the
+  internet itself. Articles it fetches go in `library/wikipedia/` (tagged `research`) and are
+  taken off the shelf after `FEED_KEEP_DAYS` like the morning's books. Offline, or with the feed
+  off, it uses a book from its shelf instead.
+
+Each session is a few minutes at its desk, the bench, the bookshelf or a quiet spot in the
+woods, labelled on screen ("writing chapter 2: 'The Moon's Pantry'"). The piece grows in
+`creations/writing/`, `creations/letters/` or `creations/research/` as it goes, and the
+**Works** page (the fourth Info page) shows what it's on, its latest lines, its ideas and what
+it has finished.
+
+**Ideas** come from what it wonders while reading, the questions a line of inquiry leaves,
+its routine thoughts, gifts (a thank-you letter) and ignored requests (a complaint), sequels to
+what it finished, and, when the pool runs low, its passions, interests, dreams and findings.
+
+**Drive: works against lounging.** Before works it lounged about 90% of its waking day
+(wandering, the pond, home, naps, idling, dancing), mostly because nothing else was on offer.
+Each creature now has a balance it likes between being busy and lazing (31-53% busy from works
+alone, from its temperament: curious and cheerful creatures are busier, grumpy and sleepy ones
+less, and the homebody, napper and pond philosopher quirks lazier). Drive rises when the last
+hour or so has gone mostly on lounging and falls when it's been busy, and multiplies how
+attractive its works are. In four-week simulations it lounges about half its day (41-56%).
+Writing is its main craft (up to two pieces on the go, plus a letter); how much it inquires
+follows its curiosity, from a few percent of its day for an incurious writer to a sixth for
+a curious one.
+
+**Tokens.** Works spend what the day's routine leaves over (`WORKS_TOKENS` in `config.py`):
+120k a day on voice (writing), 80k on deep (write-ups) and 40k on quick (notes), spread evenly
+through the working day, with at most one works call per model every 90 seconds. Sessions when
+the allowance is ahead of schedule are still work on screen: it mulls the piece over. The
+quick model's share is kept back from routine thoughts, which are paced to use the rest.
+
 ## Making things
 
 2 creations a day, or 3 when it's in a really good mood (`MAX_CREATIONS_PER_DAY`). Each is
@@ -210,7 +255,7 @@ Creations are saved in `creations/` (research in `creations/research/`).
   come after others. It finds them by **tinkering** at its desk with what's in its pockets
   (holding wood and stone is how it invents the axe), by **reading** a book on the subject,
   by **finding** something new (it wonders what it's for), or by **experimenting** at the
-  mortar. At most one discovery a day, so the trees fill in over weeks. The fourth Info page
+  mortar. At most one discovery a day, so the trees fill in over weeks. The third Info page
   shows each tree, with `???` for what it hasn't found yet. See `discovery.py`.
 - **Tools.** Without tools it only manages fallen branches, pebbles and handfuls of clay.
   An axe gets proper logs, a pickaxe breaks up rock, a spade digs clay (and plots) quickly.
@@ -288,8 +333,8 @@ Your three models get a job each (`--models` shows the mapping):
 | job | used for | default model |
 |---|---|---|
 | quick | routine thoughts during the day | gpt-oss-20b |
-| voice | chatting, naming, making things | qwen3.8-27b |
-| deep | nightly sleep, weekend dreams | gpt-oss-120b |
+| voice | chatting, naming, making things, writing works | qwen3.8-27b |
+| deep | nightly sleep, weekend dreams, inquiry write-ups | gpt-oss-120b |
 
 Each model's requests and tokens (per minute and per day) are tracked in
 `data/budget.json` and checked *before* every call. Routine thinking is spaced out so the
@@ -330,6 +375,7 @@ fake replies the same way.
 | `crafting.py` + `recipes.json` | recipes and their trees, needs, what it's missing |
 | `discovery.py` | how it works recipes out: tinkering, reading, finding, experimenting |
 | `potions.py` | what its brews do |
+| `works.py` | long works: writing, letters, lines of inquiry; ideas; drive against lounging |
 | `render.py` | all drawing (art generated in code; swap in a tileset later) |
 | `brain.py` | Groq client, model roles, budget tracking |
 | `config.py` | settings, key lookup |
@@ -367,9 +413,12 @@ python3 main.py --simulate 28 --compare    # three month-long lives, checked aga
 
 This runs the real body, mind, schedule, sleep and weekend dream with the offline brain on
 a pretend clock, with no window and no API calls, at about 15 seconds per workday. After
-each night it prints what it did most, skill levels, quirks, interests, builds, requests,
-creations, mood and temperament (its baseline personality), then how its temperament
-moved over the run and any errors.
+each night it prints what it did most, how much of the day it lounged, its works, skill
+levels, quirks, interests, builds, requests, creations, mood and temperament (its baseline
+personality). At the end: where its time went over the whole run (lounging by week), what it
+finished, the tokens a real day would have used per model (estimated from the prompts; daily
+average, most, and the busiest minute of the working day), how its temperament moved, and any
+errors.
 
 `--compare` checks long-term balance: it runs three lives at once (one seed alone, another
 seed alone, the first seed with you granting most of its requests) and checks the targets:

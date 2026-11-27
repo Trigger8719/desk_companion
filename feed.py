@@ -37,7 +37,7 @@ STOP_SECTIONS = {"see also", "references", "notes", "external links", "further r
                  "bibliography", "sources", "citations", "footnotes", "works cited"}
 SKIP_TITLE = re.compile(r"^(list of|lists of|index of|outline of|timeline of)\b|\(disambiguation\)", re.I)
 # Interests that are things it does rather than subjects; used only if it has no subjects.
-ACTIVITY_WORDS = {"farming", "foraging", "exploring", "reading", "art", "building", "dancing",
+ACTIVITY_WORDS = {"farming", "foraging", "exploring", "reading", "art", "building", "dancing", "writing", "research",
                   "home", "food", "the pond", "napping", "resting", "chatting"}
 
 
@@ -261,6 +261,40 @@ def deliver(state, today=None):
     if not got and errors:
         raise errors[-1]
     return got
+
+
+def look_up(query, skip=(), today=None):
+    """One article for a line of inquiry (works.py): search Wikipedia for the phrase the creature
+    asked to look up and take the best article it hasn't fetched before (or, failing that, one
+    it has, if the file is still there). The model only ever gives the phrase; fetching is done
+    here, in code. Saved in library/wikipedia/ (tagged "research") and removed after
+    FEED_KEEP_DAYS like the morning's books. `skip`: titles this inquiry has already used.
+    Returns {"title", "text", "url"} or None.
+    Safe to call from a background thread."""
+    today = today or date.today()
+    log = _load_log()
+    clear_old(log, today)
+    used = {t.lower() for t in skip}
+    titles = [t for t in _search(query)[:6] if t.lower() not in used]
+    for title in titles:
+        rec = log["books"].get(title.lower())
+        if rec and rec.get("file") and (config.BASE_DIR / rec["file"]).is_file():
+            path = config.BASE_DIR / rec["file"]
+            body = path.read_text(encoding="utf-8").split("---", 2)[-1]
+            return {"title": title, "text": body[:config.LIBRARY_MAX_CHARS], "url": None}
+        art = _article(title)
+        if not art:
+            continue
+        title, text, url = art
+        if title.lower() in used:                  # a redirect to one it's already read
+            continue
+        path = _write(title, text, url, ["wikipedia", "research", query.lower()[:30]])
+        log["books"][title.lower()] = {"day": today.isoformat(), "why": "looked up", "topic": query,
+                                       "file": path.relative_to(config.BASE_DIR).as_posix()}
+        _save_log(log)
+        return {"title": title, "text": text[:config.LIBRARY_MAX_CHARS], "url": url}
+    _save_log(log)
+    return None
 
 
 def due(today):

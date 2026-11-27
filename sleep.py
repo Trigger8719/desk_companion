@@ -367,14 +367,15 @@ BECOMES = {"read": ("curiosity", 1), "forage": ("curiosity", 1), "create": ("sil
            "farm": ("curiosity", -1), "tinker": ("silliness", -1), "brew": ("silliness", 1),
            "fish": ("curiosity", -1), "cook": ("grumpiness", -1), "mine": ("silliness", -1),
            "smith": ("silliness", -1), "stargaze": ("curiosity", 1), "ride": ("silliness", 1),
-           "play": ("silliness", 1)}
+           "play": ("silliness", 1), "write": ("silliness", 1), "inquire": ("curiosity", 1)}
 BECOME_RATE = 0.03           # the code's own drift; the AI does most of the steering now
 # What a typical creature's pastime time looks like (measured with --simulate): only doing
 # something MORE than this changes who it is, so what every creature does doesn't push them
 # all the same way. Re-measure when activities are added.
-TYPICAL_PASTIMES = {"read": 0.07, "forage": 0.28, "create": 0.05, "dance": 0.14, "gather": 0.01, "build": 0.01,
-                    "farm": 0.01, "tinker": 0.045, "brew": 0.02, "fish": 0.15, "cook": 0.07, "mine": 0.025,
-                    "smith": 0.01, "stargaze": 0.01, "ride": 0.01, "play": 0.14}   # measured with --diversity, 8 x 5 weeks
+TYPICAL_PASTIMES = {"write": 0.53, "inquire": 0.27, "forage": 0.083, "play": 0.025, "build": 0.024, "read": 0.018,
+                    "create": 0.01, "tinker": 0.01, "dance": 0.009, "fish": 0.008, "cook": 0.007, "gather": 0.003,
+                    "mine": 0.002, "farm": 0.002, "brew": 0.002, "smith": 0.002, "stargaze": 0.002,
+                    "ride": 0.002}   # measured with --diversity, 8 x 4 weeks, once works (works.py) came in
 ADJECTIVE = {"curiosity": "curious", "silliness": "silly", "happiness": "happy", "grumpiness": "grumpy"}
 
 

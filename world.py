@@ -181,6 +181,7 @@ class World:
             "decor": [],            # {"x","y","kind","title"}
             "inventory": {"turnip seeds": 3, "carrot seeds": 2, "sunflower seeds": 1},
             "mailbox": [],          # gifts from Aaron waiting to be found: {"item", "qty"}
+            "outbox": [],           # letters it posted for Aaron: {"id", "to", "title", "text", "day", "read"}
             "chest": {},            # stored at home
             "tools": [],            # built tools it carries (don't use pocket slots)
             "builds": [],           # {"x","y","kind","effect","amount","day"}

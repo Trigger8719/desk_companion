@@ -90,6 +90,8 @@ QUIRKS = {
     "prospector":       ("can't stop digging for treasure",    {"mine": 2.2, "clear": 1.5}),
     "smith":            ("loves the heat of the forge",        {"smith": 2.2}),
     "stargazer":        ("always looking up",                  {"stargaze": 2.2, "read": 1.2}),
+    "scribbler":        ("always writing something",           {"write": 2.0}),
+    "scholar":          ("can't leave a question alone",       {"inquire": 2.0, "read": 1.2}),
 }
 # Quirks that grow out of habits (see sleep.py): the activity that earns each one. Only things
 # with substance, that it makes, grows, finds or learns from (and so can ask for things for):
@@ -97,7 +99,11 @@ QUIRKS = {
 # plenty of on a small farm. Those quirks still come at birth or from weekend dreams.
 HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "create": "artist",
                 "read": "bookworm", "build": "tinkerer", "eat": "gourmand", "brew": "alchemist",
-                "fish": "angler", "cook": "chef", "mine": "prospector", "smith": "smith", "stargaze": "stargazer"}
+                "fish": "angler", "cook": "chef", "mine": "prospector", "smith": "smith", "stargaze": "stargazer",
+                "write": "scribbler", "inquire": "scholar"}
+# Lounging: pleasant, but what it does when nothing else is on (works.py balances against it).
+LOUNGING = {"explore", "pond", "home", "idle", "dance", "tidy", "play", "decorate"}
+LOUNGE_TIME = LOUNGING | {"rest"}             # ...and naps, when counting how its time went
 
 # --- repetition and novelty (see the top of this file) ---
 FEEL_UNIT = 0.03             # happiness from an ordinary pleasant change
@@ -154,7 +160,7 @@ CATCHPHRASE_REST = 45 * 60   # seconds a catchphrase stays out of its prompts af
 NOTABLE = {"discovered", "gift", "request", "built", "catch", "bottle", "potion", "skill", "setback",
            "changed mind", "grew", "place", "trade"}   # event kinds worth reflecting on
 
-SKILLS = ["farming", "foraging", "building", "art", "research", "alchemy", "fishing", "cooking", "mining", "smithing"]
+SKILLS = ["farming", "foraging", "building", "art", "writing", "research", "alchemy", "fishing", "cooking", "mining", "smithing"]
 # Which interest makes which activity more attractive.
 # Filler (wandering about, lounging at home, sitting by the pond) doesn't build interests: every
 # creature does plenty of it on a small farm, and an interest in it only fed more of it.
@@ -162,7 +168,7 @@ ACTIVITY_INTEREST = {"farm": "farming", "forage": "foraging", "gather": "foragin
                      "read": "reading", "create": "art", "build": "building", "plan": "building",
                      "dance": "dancing", "eat": "food", "tinker": "building", "brew": "alchemy",
                      "fish": "fishing", "cook": "cooking", "mine": "mining", "clear": "mining", "smith": "smithing",
-                     "stargaze": "the stars"}
+                     "stargaze": "the stars", "write": "writing", "inquire": "research"}
 FILLER_TOPICS = {"exploring", "wandering", "the pond", "pond", "home", "resting", "napping"}
 INTEREST_BUDGET = 3.0        # interests compete: if they add up to more, all are scaled down
 # Temperament shapes what it reaches for: (trait, flip) per activity, flip = the opposite end.
@@ -176,7 +182,8 @@ TEMPER_AFFINITY = {"read": ("curiosity", False), "forage": ("curiosity", False),
                    "tinker": ("silliness", True), "brew": ("silliness", False),
                    "fish": ("curiosity", True), "cook": ("grumpiness", True),
                    "mine": ("silliness", True), "clear": ("silliness", True), "smith": ("silliness", True),
-                   "stargaze": ("curiosity", False), "ride": ("silliness", False), "play": ("silliness", False)}
+                   "stargaze": ("curiosity", False), "ride": ("silliness", False), "play": ("silliness", False),
+                   "inquire": ("curiosity", False), "write": ("silliness", False)}
 MAX_QUIRKS = 4
 
 

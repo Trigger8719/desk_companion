@@ -16,6 +16,8 @@ import areas
 import discovery
 import peddler
 import potions
+import works
+from mind import LOUNGING
 from world import (BED, CATCHES, CROPS, DOOR, FOOD, GATHERABLE, INSIDE, RAW_FOOD, SPOTS, UNUSUAL, UNUSUAL_CHANCE,
                    H, W, in_house)
 
@@ -43,7 +45,6 @@ DAILY_CAPS = {"fish": (6, "angler"), "cook": (4, "chef"), "mine": (6, "prospecto
 # and what feeds it win out over lounging. It fades while it does other things (per minute,
 # faster for a silly creature) and carries partly over to the next morning.
 COMMITTED = {"build", "gather", "stash", "eat", "rest", "mailbox"}   # doing these doesn't break its focus
-LOUNGING = {"explore", "pond", "home", "idle", "dance", "tidy", "play", "decorate"}
 COMMIT_FADE = 0.012
 MINUTE_CAPS = {"pond": (80, "pond_philosopher"), "home": (90, "homebody")}
 
@@ -81,6 +82,7 @@ class Creature:
         self.wants_create = False   # set when it sits down to make something
         self.wants_read = None      # book id, set when it sits down with a book
         self.wants_note = False     # set when it fishes up a message in a bottle (life writes the note)
+        self.wants_work = None      # a work's id, set when it sits down to a session on it (life.py, works.py)
         self.reads_left = 0         # set by life.py (daily research budget)
         self.creations_left = 2     # set by life.py
         self.reading = None         # title of the book in its hands
@@ -284,7 +286,7 @@ class Creature:
             add("plant", 1.8, lambda: self._plan_plant(empty, seeds), "farm")
         if not empty and seeds and w.tillable() and len(w.soil_tiles()) < 16 and m["energy"] > 0.4:
             add("till", 0.9, self._plan_till, "farm")
-        if w.d["forage"] and not w.pockets_full():
+        if any(w.room(f["item"]) for f in w.d["forage"]):     # (only what it has room for: no grabbing at air)
             add("forage", 1.2 + m["curiosity"] * 1.5, self._plan_forage)
         # --- pockets, chest and building ---
         free = w.pocket_slots() - len(w.inventory)
@@ -384,6 +386,26 @@ class Creature:
         if undecorated:
             add("decorate", 0.8, lambda: self._plan_decorate(undecorated[-1]))
         add("idle", 0.4, self._plan_idle)
+        # --- works: long pieces of writing and lines of inquiry (works.py) ---
+        pull = 3.0 * works.drive(mind) ** 2               # keen to get on with something, or happy lazing
+        if m["energy"] > 0.12:
+            # Quirks and interests choose between its works, but the drive sets how much of its day
+            # they get (a scribbler writes more than it inquires, not more than it lazes).
+            even = lambda key: pull / max(0.3, mind.weight(key)) ** 0.7
+            # One option per kind (write / inquire), named by kind so a run of one cools off as
+            # other pastimes do; with two pieces on the go, it turns to one of them at random.
+            for key in works.KEYS:
+                on = [wk for wk in works.active(mind) if wk["key"] == key and wk["idle"] < works.IDLE_SESSIONS]
+                if on:
+                    wk = random.choice(on)
+                    base = works.APPEAL[key] * (1.0 if wk["sessions"] else 0.8)
+                    add(key, base * even(key), lambda wk=wk: self._plan_work(wk), key)
+            works.top_up(mind, w.d.get("day") or "")
+            for slot in works.free_slots(mind):                  # the best idea for each kind it has room for
+                idea = works.pick_idea(mind, {slot})
+                if idea:
+                    key = works.KINDS[idea["kind"]]["key"]
+                    add(key, 0.6 * works.APPEAL[key] * even(key), lambda idea=idea: self._plan_work(None, idea), key)
 
         # Best first; a plan that can't happen right now (no unchopped tree left today...)
         # falls through to the next, and only what it actually does counts towards its habits.
@@ -457,7 +479,10 @@ class Creature:
         return [Step("goto", p, label="digging a new plot"), Step("do", secs=secs, pose="work", fn=done)]
 
     def _plan_forage(self):
-        f = min(self.world.d["forage"], key=lambda f: abs(f["x"] - self.x) + abs(f["y"] - self.y))
+        fits = [f for f in self.world.d["forage"] if self.world.room(f["item"])]
+        if not fits:
+            return None
+        f = min(fits, key=lambda f: abs(f["x"] - self.x) + abs(f["y"] - self.y))
         p = (f["x"], f["y"])
         def done():
             item = self.world.pick_up(*p)
@@ -883,6 +908,52 @@ class Creature:
         return [Step("goto", spot, label="going to the pond" if name == "the pond" else f"off to sit at {name}"),
                 Step("do", secs=random.uniform(20, 50), pose="sit", fn=done,
                      label="staring at the pond" if name == "the pond" else f"sitting quietly at {name}")]
+
+    def _plan_work(self, work=None, idea=None):
+        """A session on one of its works (works.py): a few minutes at the desk, the bench, the
+        bookshelf or a quiet spot, or a walk to the mailbox with a letter. Starting from an idea,
+        the first session begins the piece. Life sees wants_work and does the stage's AI call
+        (or fetch, or posting), if the day's allowance has room; otherwise it's mulling it over."""
+        w, mind = self.world, self.mind
+        kind = work["kind"] if work else idea["kind"]
+        st = works.stage(work) if work else ("lookup" if kind == "thread" else "part" if kind == "letter" else "plan")
+        here = w.area_of(self.x, self.y)
+        wet = w.weather in ("rain", "snow")
+        if st == "post":
+            spot, where, secs, pose = SPOTS["mailbox"], "the mailbox", 4, "work"
+        elif st == "lookup":
+            spot, where, secs, pose = INSIDE["read"], "the bookshelf", random.uniform(50, 100), "read"
+        elif here in areas.SIT_SPOTS and w.is_open("woods") and not wet and random.random() < 0.6:
+            name, spot = random.choice(list(areas.SIT_SPOTS[here].items()))
+            where, secs, pose = name, random.uniform(180, 420), "sit"
+        elif wet or kind == "thread" or random.random() < 0.6:
+            spot, where, secs, pose = INSIDE["desk"], "its desk", random.uniform(180, 420), "work"
+        else:
+            spot, where, secs, pose = SPOTS["bench"], "the bench", random.uniform(180, 400), "sit"
+        state = {}
+
+        def start():
+            nonlocal work
+            if work is None:
+                work = works.start(mind, idea, w.d.get("day") or "")
+            state["at"] = work["at"]
+            work["sessions"] += 1
+            self.wants_work = work["id"]
+            self.activity = f"{works.label(work)}: '{work['title'][:24]}'"
+            if self.steps:
+                self.steps[0].label = self.activity
+
+        def done():
+            if work["status"] == "active" and work["at"] == state.get("at"):
+                work["idle"] += 1                       # mulled it over; nothing down on paper yet
+            mind.practice(works.KINDS[kind]["skill"], 0.2)
+            mind.enjoy(happiness=0.02, curiosity=-0.02 if kind == "thread" else 0, energy=-0.04)
+        what = f"'{work['title'][:24]}'" if work else f"a new {kind}"
+        label = f"{works.label(work)}: {what}" if work else \
+            ("looking something up" if kind == "thread" else f"starting {what}")
+        return [Step("goto", spot, label=f"off to {where}" + (" with a letter" if st == "post" else "")),
+                Step("do", secs=1, pose=pose, fn=start, label=label),
+                Step("do", secs=secs, pose=pose, fn=done, label=label)]
 
     def _plan_create(self):
         def start():
@@ -1403,11 +1474,11 @@ class Creature:
 FOCUS_MAP = {
     "farm": ("water", "harvest", "plant", "till", "farm"),
     "explore": ("explore", "forage", "mine", "clear"),
-    "create": ("create", "decorate"),
+    "create": ("create", "decorate", "write"),
     "rest": ("rest", "pond", "home", "eat"),
     "home": ("home", "decorate", "read", "stash"),
     "build": ("build", "gather", "plan", "tinker", "smith"),
-    "read": ("read", "stargaze"),
+    "read": ("read", "stargaze", "inquire"),
     "play": ("dance", "explore", "drink", "ride", "play"),
     "fish": ("fish",),
     "cook": ("cook", "eat"),
