@@ -69,14 +69,16 @@ It changes a lot over time, and mostly from what it actually does:
   what the day was spent on moves the way it *felt* (see below), and the sleep model adds
   what the day sparked.
 - **Habits become quirks.** Only things with substance count: farming, foraging, building,
-  reading, making things, writing, inquiring and eating. Wandering about, lounging at home, tidying and sitting
-  by the pond fill most of every creature's day on a small farm, so they'd make every
-  creature the same. If one of those is among its top two (3+ minutes) on 3 of the last 5
-  days it gains the matching quirk (building → `tinkerer`, reading → `bookworm`, farming →
-  `green_thumb`, foraging → `hoarder`, making things → `artist`, eating → `gourmand`, writing →
-  `scribbler`, inquiring → `scholar`). A habit
-  quirk whose activity it barely does 4 days out of 5 fades away. Other quirks (`dancer`,
-  `homebody`, `chatterbox`...) come at birth or from the weekend dream.
+  reading, art, writing, inquiring, eating and the like. Wandering about, lounging at home,
+  tidying and sitting by the pond fill most of every creature's day on a small farm, so they'd
+  make every creature the same. Each counts against what's typical for a creature, and its
+  works (writing, inquiring, art) are ranked apart from its smaller pastimes, since they take
+  most of its time and would crowd every other habit out. Its strongest work, or one of its two
+  strongest smaller pastimes, on 3 of the last 5 days earns the matching quirk (writing →
+  `scribbler`, inquiring → `scholar`, art → `artist`; building → `tinkerer`, reading →
+  `bookworm`, farming → `green_thumb`, foraging → `hoarder`, eating → `gourmand`, fishing →
+  `angler`...). A habit quirk whose activity it barely does 4 days out of 5 fades away. Other
+  quirks (`dancer`, `homebody`, `chatterbox`...) come at birth or from the weekend dream.
 - **Temperament shapes what it reaches for.** Curious creatures read and forage more,
   playful ones make things and dance, serious ones build, incurious ones farm, grumpy ones
   sulk at home or by the pond (from 0.4× to 1.6× as likely). Birth temperaments vary widely,

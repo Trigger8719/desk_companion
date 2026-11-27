@@ -376,6 +376,7 @@ TYPICAL_PASTIMES = {"write": 0.565, "art": 0.155, "inquire": 0.086, "forage": 0.
                     "read": 0.017, "fish": 0.011, "tinker": 0.009, "dance": 0.009, "cook": 0.005, "gather": 0.003,
                     "farm": 0.002, "mine": 0.002, "brew": 0.002, "smith": 0.002, "stargaze": 0.002,
                     "ride": 0.002}   # measured with --diversity, 8 x 4 weeks, with works and art (works.py, art.py)
+WORK_HABITS = {"write", "inquire", "art"}     # ranked apart from the smaller pastimes in _habit_quirks
 ADJECTIVE = {"curiosity": "curious", "silliness": "silly", "happiness": "happy", "grumpiness": "grumpy"}
 
 
@@ -479,7 +480,8 @@ def _passions(mind):
 
 def _habit_quirks(mind, day_iso, stats):
     """Habits become quirks. Only activities with substance count (HABIT_QUIRKS: farming,
-    foraging, building, reading, making things, eating), ranked against each other, since
+    foraging, building, reading, writing, inquiring, art, eating...), ranked against each other
+    (works and smaller pastimes separately: see below), since
     filler like wandering fills most of every creature's day. They're ranked by how much more
     of its pastime time each took than for a typical creature (TYPICAL_PASTIMES), so reading,
     which every creature does plenty of, only counts when it reads more than most. One of its
@@ -496,16 +498,29 @@ def _habit_quirks(mind, day_iso, stats):
     typical = {}
     for k, v in TYPICAL_PASTIMES.items():
         typical[family.get(k, k)] = typical.get(family.get(k, k), 0) + v
+    # Works (writing, inquiry, art) take most of its pastime time, so they're ranked among
+    # themselves (its strongest earns scribbler, scholar or artist) and its smaller pastimes
+    # among themselves (its two strongest earn hoarder, bookworm, angler...): otherwise the
+    # works crowd out every other habit and every creature ends up with the same few quirks.
     for h in recent:
         grouped = {}
         for k, v in h["stats"].items():
             if family.get(k, k) in HABIT_QUIRKS:
                 grouped[family.get(k, k)] = grouped.get(family.get(k, k), 0) + v
-        total = sum(grouped.values()) or 1
-        ratio = {k: (v / total) / max(0.03, typical.get(k, 0.02)) for k, v in grouped.items()}
+        ratio, top = {}, set()
+        # (writing is most of a typical creature's work time, so 1.2x typical is already a lot;
+        # a smaller pastime needs a real share of its pastime time, not a stray minute of cooking)
+        for group, n, bar, share in ((WORK_HABITS, 1, 1.2, 0.0), (set(HABIT_QUIRKS) - WORK_HABITS, 2, 1.5, 0.06)):
+            mine = {k: v for k, v in grouped.items() if k in group}
+            total = sum(mine.values()) or 1
+            usual = sum(typical.get(k, 0.002) for k in group) or 1
+            for k, v in mine.items():
+                ratio[k] = (v / total) / max(0.03, typical.get(k, 0.002) / usual)
+            acts = sorted(((ratio[k], k) for k, v in mine.items()
+                           if v >= 3 and ratio[k] >= bar and v / total >= share), reverse=True)[:n]
+            top |= {k for _, k in acts}
         ratios.append(ratio)
-        acts = sorted(((ratio[k], k) for k, v in grouped.items() if v >= 3 and ratio[k] >= 1.5), reverse=True)[:2]
-        tops.append({k for _, k in acts})
+        tops.append(top)
     totals = {}
     for h in recent:
         for k, v in h["stats"].items():
