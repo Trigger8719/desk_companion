@@ -12,6 +12,8 @@ world.d["coins"] = how many coins it has.
 
 import random
 
+import config
+
 DAY = 2                       # Wednesday
 HOURS = (10, 15)
 SPOT = (7, 8)                 # the cart, beside the farm path (blocked while it's here)
@@ -28,6 +30,8 @@ LINES = ["Finest wares this side of the pond!", "Everything must go. Except me. 
 
 def here(world, clock):
     """Is the peddler on the farm right now?"""
+    if not config.PEDDLER:
+        return False
     now = clock.now()
     return now.weekday() == DAY and HOURS[0] <= now.hour < HOURS[1]
 
@@ -46,6 +50,8 @@ def price_of(item):
 
 
 def describe(world, clock):
+    if not config.PEDDLER:
+        return ""
     p = world.d.get("peddler") or {}
     if not here(world, clock) or p.get("day") != clock.now().date().isoformat():
         return f"A travelling peddler visits on Wednesdays. You have {world.d.get('coins', 0)} coins."

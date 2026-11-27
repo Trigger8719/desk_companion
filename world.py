@@ -657,7 +657,7 @@ class World:
                 self.d["decor"] = [x for x in self.d["decor"] if x.get("kind") != "snowman"]
                 self._walk = None
                 news.append("my snowman melted overnight")
-        if d.weekday() == peddler.DAY:             # the travelling peddler's day
+        if config.PEDDLER and d.weekday() == peddler.DAY:             # the travelling peddler's day
             peddler.arrive(self, d.isoformat())
             news.append("the travelling peddler's cart is parked by the path today")
         self.d["forage"] = [f for f in self.d["forage"] if random.random() < 0.5]

@@ -29,7 +29,8 @@ Balance targets (see TARGETS): over a run, no trait of its temperament sits at 0
 0.05- for more than 3 nights; a typical day's happiness swings by at least 0.25; two
 creatures from different seeds end up different (temperaments 0.25+ apart in total, and
 different in at least two of: habit quirks, passions, manner); a creature whose requests are all ignored ends up grumpier (0.1+ on
-average while awake) than one whose requests you mostly grant. 28 days (four weeks) is the usual test.
+average while awake) than one whose requests you mostly grant; once the woods are open, it spends
+at least a quarter of its waking time off the farm. 28 days (four weeks) is the usual test.
 
 The offline brain's thoughts are canned and silly, so this checks behaviour and pacing
 (does it level up, form quirks, build things, ask for parts), not personality.
@@ -56,8 +57,9 @@ from world import Clock
 # and [(day, temperament)] after each night's sleep.
 _feel, _dull, _range, _mean, _temper = {}, {}, {}, {}, []
 _birth = {}                  # its temperament when the run started
+_area = {}                   # day -> {area: minutes awake there}, and whether the woods were open
 TRAITS = ["happiness", "grumpiness", "silliness", "curiosity"]      # temperament minus energy
-TARGETS = {"pinned_nights": 3, "pinned_edge": 0.05, "happiness_swing": 0.25,
+TARGETS = {"off_farm": 0.25, "pinned_nights": 3, "pinned_edge": 0.05, "happiness_swing": 0.25,
            "distinct": 0.25, "ignored_grumpier": 0.1}
 YOU = ("away", "requests", "attentive")
 DIVERSITY = {"manners_at_least": 4, "same_manner_at_most": 3, "habit_quirks_at_least": 4}
@@ -105,16 +107,23 @@ def _row(life, day_iso):
     rng = _range.get(day_iso, {})
     mood = "  ".join(f"{k[:5]} {lo:.1f}-{hi:.1f}" for k, (lo, hi) in rng.items())
     dull = _dull.get(day_iso, {})
+    here = _area.get(day_iso, {}).get("minutes", {})
+    total = sum(here.values()) or 1
+    places = ", ".join(f"{k} {v / total:.0%}" for k, v in sorted(here.items(), key=lambda kv: -kv[1])) or "-"
     temper = "  ".join(f"{k[:5]} {s['temperament'][k]:.2f}" for k in TRAITS)
     day = datetime.fromisoformat(day_iso)
     return (f"\n{day:%a %d %b}  (workday {s['workdays_lived']})\n"
             f"  time:      {top}   (minutes, how it felt -1..1)\n"
+            f"  places:    {places}   (share of its waking time)\n"
             f"  got dull:  {', '.join(f'{k} x{n}' for k, n in sorted(dull.items(), key=lambda kv: -kv[1])) or 'nothing'}\n"
             f"  skills:    {skills}\n"
             f"  quirks:    {', '.join(s['quirks']) or 'none'}   passions: {', '.join(s.get('passions', [])) or 'none'}"
             f"   manner: {life.mind.manner()}   traits: {len(s['traits'])}\n"
             f"  interests: {interests or 'none'}\n"
-            f"  built:     {', '.join(made) or 'nothing'}" + (f"   project: {s['project']}" if s.get("project") else "") + "\n"
+            f"  built:     {', '.join(made) or 'nothing'}" + (f"   project: {s['project']}" if s.get("project") else "")
+            + (f" ({s['project_work']['done']}/{s['project_work']['of']} sessions)"
+               if s.get("project") and (s.get("project_work") or {}).get("laid") else "")
+            + (f", locked in {s.get('commitment', 0):.2f}" if s.get("project") else "") + "\n"
             f"  knows:     {', '.join(s.get('recipes_known', [])) or 'nothing yet'}\n"
             f"  character: {len(s.get('sheet_log', []))} edits, {s.get('reflections_total', 0)} reflections; "
             f"says {' / '.join((s.get('sheet') or {}).get('catchphrases', [])) or '-'}\n"
@@ -219,8 +228,15 @@ def _summary(life, you, seed):
             "recipes_known": list(s.get("recipes_known", [])),
             "sheet": dict(s.get("sheet") or {}), "sheet_edits": len(s.get("sheet_log", [])),
             "reflections": s.get("reflections_total", 0),
-            "pinned_nights": pinned, "happiness_swing": statistics.median(swings) if swings else 0.0,
+            "off_farm": _off_farm(), "pinned_nights": pinned, "happiness_swing": statistics.median(swings) if swings else 0.0,
             "grumpiness_awake": statistics.mean(grump) if grump else 0.0}
+
+
+def _off_farm():
+    """Share of waking time off the farm, over the days the woods were open (None if never)."""
+    days = [d for d in _area.values() if d["woods_open"]]
+    total = sum(sum(d["minutes"].values()) for d in days)
+    return sum(v for d in days for k, v in d["minutes"].items() if k != "farm") / total if total else None
 
 
 def _mark(ok):
@@ -242,6 +258,9 @@ def _print_summary(sm):
           f"{TARGETS['pinned_nights']} nights (worst: {worst})\n"
           f"  {_mark(sm['happiness_swing'] >= TARGETS['happiness_swing'])} a typical day's happiness swings "
           f"{TARGETS['happiness_swing']}+ (median {sm['happiness_swing']:.2f})")
+    if sm["off_farm"] is not None:
+        print(f"  {_mark(sm['off_farm'] >= TARGETS['off_farm'])} once the woods are open, {TARGETS['off_farm']:.0%}+ "
+              f"of its waking time off the farm ({sm['off_farm']:.0%})")
 
 
 def compare(days=28, seed=1):
@@ -287,6 +306,10 @@ def compare(days=28, seed=1):
         checks.append((sm["happiness_swing"] >= TARGETS["happiness_swing"],
                        f"{label}: typical day's happiness swings {TARGETS['happiness_swing']}+ "
                        f"(median {sm['happiness_swing']:.2f})"))
+        if sm.get("off_farm") is not None:
+            checks.append((sm["off_farm"] >= TARGETS["off_farm"],
+                           f"{label}: {TARGETS['off_farm']:.0%}+ of its time off the farm once the woods are open "
+                           f"({sm['off_farm']:.0%})"))
     habit = lambda sm: sorted(q for q in sm["quirks"] if q in HABIT_QUIRKS.values())
     differ = [name for name, x, y in (("habit quirks", habit(a), habit(b)), ("passions", a["passions"], b["passions"]),
                                       ("manner", a["manner"], b["manner"])) if x != y]
@@ -374,6 +397,10 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
                     acc = m.setdefault(k, [0.0, 0])
                     acc[0] += v
                     acc[1] += 1
+                a = _area.setdefault(now.date().isoformat(), {"minutes": {}, "woods_open": False})
+                where = life.world.area_of(life.body.x, life.body.y) or "?"
+                a["minutes"][where] = a["minutes"].get(where, 0) + dt / 60
+                a["woods_open"] = a["woods_open"] or life.world.is_open("woods")
             if you == "requests" and life.awake_time() and visit_day != now.date():
                 if random.random() < DAY_STEP / 3600 / 6:     # sometime in the day, about once
                     visit_day = now.date()

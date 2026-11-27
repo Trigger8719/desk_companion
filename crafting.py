@@ -20,7 +20,9 @@ Each recipe:
     max        how many of it can exist at once
     place      "house", "garden", "farm", "pond", "tool" (carried, not placed) or "brew"
                (a potion made at the mortar and kept in its pockets; see potions.py)
-    secs       how long building takes
+    secs       (old: how long building took; projects are now worked on in sessions, see below)
+    work       how many work sessions it takes (optional; worked out from its size otherwise)
+    stages     ["label", ...] what it's doing in each part of the work (optional)
     effect     what it does: storage (+amount chest slots), pockets (+amount pocket slots),
                watering_can, sprinkler, scarecrow, compost, bird_feeder, lantern, seat, beauty,
                axe / pickaxe / spade (better gathering), flask (carries pond water),
@@ -211,15 +213,59 @@ def candidates(world, mind):
     return out
 
 
+# ---------------------------------------------------------------------------
+# Projects are worked on over several sessions (creature._plan_work): the first lays out the
+# materials at the site, the last finishes it. mind.s["project_work"] keeps the progress.
+# ---------------------------------------------------------------------------
+STAGES = {
+    "tool":    ["sketching it out", "shaping the parts", "fitting it together", "sanding and finishing"],
+    "fixture": ["clearing away the broken bits", "measuring up", "fitting new parts", "testing it"],
+    "house":   ["measuring up", "cutting the pieces", "putting it together", "finishing touches"],
+    "other":   ["marking out the spot", "laying the base", "building it up", "finishing touches"],
+}
+
+
+def work_sessions(recipe):
+    """How many sessions a project takes: bigger and harder things take longer."""
+    if recipe.get("work"):
+        return max(1, int(recipe["work"]))
+    size = sum(recipe["materials"].values())
+    return max(3, min(8, 2 + recipe["level"] + size // 3))
+
+
+def stage_label(recipe, done, of):
+    """What the next session of work is, e.g. 'fitting it together'."""
+    stages = recipe.get("stages") or STAGES.get(recipe["place"], STAGES["other"])
+    i = round(done * (len(stages) - 1) / (of - 1)) if of > 1 else len(stages) - 1
+    return stages[max(0, min(len(stages) - 1, i))]
+
+
+def progress(mind, recipe=None):
+    """{"name", "done", "of", "laid", "tile"} for the current project, or None."""
+    recipe = recipe or get(mind.s.get("project"))
+    w = mind.s.get("project_work")
+    if not recipe:
+        return None
+    if not w or w.get("name") != recipe["name"]:
+        w = {"name": recipe["name"], "done": 0, "of": work_sessions(recipe), "laid": False, "tile": None}
+        mind.s["project_work"] = w
+    return w
+
+
 def describe(world, mind):
     """For the AI's view of itself."""
     s = mind.s
     lines = []
     proj = get(s.get("project"))
     if proj:
-        miss = missing(proj, world)
-        need = ", ".join(f"{v} {k}" for k, v in miss.items()) or "nothing - ready to build"
-        lines.append(f"Current project: a {proj['name']} ({proj['desc']}). Still need: {need}.")
+        work = progress(mind, proj)
+        if work["laid"]:
+            lines.append(f"Current project: a {proj['name']} ({proj['desc']}). Under way: {work['done']} of "
+                         f"{work['of']} work sessions done; next: {stage_label(proj, work['done'], work['of'])}.")
+        else:
+            miss = missing(proj, world)
+            need = ", ".join(f"{v} {k}" for k, v in miss.items()) or "nothing - ready to start work"
+            lines.append(f"Current project: a {proj['name']} ({proj['desc']}). Still need: {need}.")
     ideas = [r["name"] for _, r in candidates(world, mind)[:4]]
     if ideas:
         lines.append("Things you feel you need to build: " + ", ".join(ideas) + ".")

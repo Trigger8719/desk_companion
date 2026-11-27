@@ -213,6 +213,8 @@ def fresh_state():
         "daily": {"day": None},                    # per-day counters: creations, reads, requests, builds
         "requests": [],                            # [{"item","qty","reason","day","status"}]
         "project": None,                           # recipe name it's working towards
+        "project_work": None,                      # its progress on that project (crafting.progress)
+        "commitment": 0.0,                         # 0..1: how locked in on the project it is (creature.commit)
         "knowledge": [],                           # findings from its own research
         "passions": [],                            # subjects it has come to love (see sleep._passions)
         "recipes_known": [],                       # recipes it has discovered (see discovery.py)

@@ -58,6 +58,10 @@ SPOTS = {"woods": {"the mushroom ring": RING, "the woods path": (40, 6), "the ol
          "mine": {"the rails": (38, 18), "the shaft": (37, 16)},
          "tower inside": {"the tower": INSIDE_TOWER["middle"]}}
 
+# Quiet places to sit a while beyond the farm (creature._plan_pond), once the woods are open
+SIT_SPOTS = {"woods": {"the mushroom ring": RING, "the old trees": (27, 8)},
+             "tower": {"the hillside": (52, 10)}}
+
 # What it can forage in each area (weights by repetition); farm pools are in world.FORAGE
 WOODS_FORAGE = ["mushroom", "mushroom", "mushroom", "wild berries", "hazelnut", "pine cone", "acorn", "feather"]
 ORES = {"shallow": ["stone", "stone", "coal", "coal", "copper ore"],

@@ -416,6 +416,27 @@ class Renderer:
                         pygame.draw.circle(self.screen, col, (bx, by), 3)
                         pygame.draw.circle(self.screen, (240, 200, 90), (bx + (2 if i else -2), by), 1)
 
+    def _work_site(self, life):
+        """A project under way (crafting.progress): a frame of posts and planks at the site,
+        growing with each session, and its materials stacked beside it."""
+        work = life.mind.s.get("project_work") or {}
+        if not work.get("laid") or not work.get("tile"):
+            return
+        x, y = work["tile"][0] * T, work["tile"][1] * T
+        f = work["done"] / max(1, work["of"])
+        s = self.screen
+        shadow(s, (x + 3, y + 25, T - 6, 6), 50)
+        top = y + 30 - int(4 + 22 * f)                       # the frame rises as the work goes on
+        for px in (x + 5, x + T - 8):
+            pygame.draw.rect(s, OUTLINE, (px - 1, top - 1, 5, y + 30 - top + 1))
+            pygame.draw.rect(s, WOOD_L, (px, top, 3, y + 30 - top))
+        for i in range(1 + int(f * 4)):
+            yy = y + 27 - i * 6
+            if yy >= top:
+                pygame.draw.rect(s, WOOD_D, (x + 4, yy, T - 10, 3))
+        pygame.draw.rect(s, WOOD, (x + T - 6, y + 22, 7, 3))   # a little stack of timber
+        pygame.draw.rect(s, WOOD_D, (x + T - 6, y + 25, 7, 3))
+
     def _lantern_glow(self, life):
         dark = 1 - life.clock.light()
         if dark < 0.2:
@@ -1447,10 +1468,16 @@ class Renderer:
         line("Building", self.font, (255, 220, 150))
         proj = crafting.get(m.get("project"))
         if proj:
-            miss = crafting.missing(proj, w)
+            work = crafting.progress(mind, proj)
             line(f"Working on: {proj['name']} ({proj['desc']})")
-            line("Still needs: " + (", ".join(f"{v} {k}" for k, v in miss.items()) or "nothing, ready to build"),
-                 col=(250, 200, 160) if miss else (180, 240, 180))
+            if work["laid"]:
+                line(f"Under way: {work['done']} of {work['of']} sessions; next: "
+                     f"{crafting.stage_label(proj, work['done'], work['of'])}", col=(180, 240, 180))
+            else:
+                miss = crafting.missing(proj, w)
+                line("Still needs: " + (", ".join(f"{v} {k}" for k, v in miss.items()) or "nothing, ready to start"),
+                     col=(250, 200, 160) if miss else (180, 240, 180))
+            bar("locked in", m.get("commitment", 0.0), (240, 190, 110))
         else:
             line("No project right now.")
         known = crafting.known(mind)
@@ -1459,7 +1486,8 @@ class Renderer:
             line(err, col=(250, 150, 150))
         # right column
         x, y = 420, 30
-        line(f"Pockets {len(w.inventory)}/{w.pocket_slots()}   ·   {w.d.get('coins', 0)} coins", self.font, (255, 220, 150))
+        line(f"Pockets {len(w.inventory)}/{w.pocket_slots()}" + (f"   ·   {w.d.get('coins', 0)} coins" if config.PEDDLER else ""),
+             self.font, (255, 220, 150))
         line(", ".join(f"{k} x{v}" for k, v in w.inventory.items()) or "empty", width=340)
         if w.d["tools"]:
             line("Tools: " + ", ".join(t["kind"] for t in w.d["tools"]), col=(200, 220, 255))
@@ -1551,6 +1579,7 @@ class Renderer:
             self._forage(w)
             self._mailbox_flag(w)
             self._build_life(life)
+            self._work_site(life)
             self._peddler(life)
             self._creature(life.body, life.mind)
             self._weather_and_light(w, life.clock, life)

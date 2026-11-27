@@ -467,7 +467,7 @@ class Life:
                 self.mind.nudge(happiness=-0.08, grumpiness=0.08)
                 self.mind.event(f"Aaron never brought me the {r['item']} I asked for", "request")
                 proj = crafting.get(self.mind.s.get("project"))
-                if proj and r["item"] in proj["materials"]:
+                if proj and r["item"] in proj["materials"] and not (self.mind.s.get("project_work") or {}).get("laid"):
                     self.mind.s["project"] = None
                     self.mind.event(f"gave up on building a {proj['name']}")
 
@@ -560,7 +560,7 @@ class Life:
             proj = crafting.get(d.get("build")) if isinstance(d.get("build"), str) else None
             if proj and not self.mind.s.get("project") and proj in crafting.known(self.mind) \
                     and self.world.count_made(proj["name"]) < proj["max"]:
-                self.mind.s["project"] = proj["name"]
+                self.mind.s["project"], self.mind.s["project_work"] = proj["name"], None
                 self.mind.event(f"decided to build a {proj['name']}", "plan")
             req = d.get("request")
             if isinstance(req, dict) and req.get("item"):

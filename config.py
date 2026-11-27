@@ -103,6 +103,9 @@ MAX_CREATIONS_PER_DAY = 3                # art or research; only 2 unless it's i
 MAX_REQUESTS_PER_DAY = 2                 # items it may ask Aaron for
 REQUEST_DAYS = 3                         # an ungranted request lapses after this many workdays
 MAX_BUILDS_PER_DAY = 2
+# The travelling peddler (peddler.py) is parked: off until we decide how a stall of
+# wares you choose yourself should work. Its code stays; True brings the old cart back.
+PEDDLER = False
 
 
 # Aaron's key store, outside this project folder. Can be a single file or a folder.
