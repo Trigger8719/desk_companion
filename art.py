@@ -254,6 +254,25 @@ def _num(v, lo, hi, default=None):
         return default
 
 
+def _swamps(g, kind):
+    """A filled shape over most of a drawing's paper: the paper is already its background, and one in
+    pencil grey buries every pencil line drawn on top of it (a whole drawing came out blank)."""
+    if kind != "drawing":
+        return False
+    cw, ch = CANVAS[kind]
+    s = g["s"]
+    if s in ("rect", "oval"):
+        area = g["w"] * g["h"] * (0.785 if s == "oval" else 1)
+    elif s == "circle":
+        area = 3.14159 * g["r"] ** 2
+    elif s == "tri":
+        (ax, ay), (bx, by), (qx, qy) = g["p"]
+        area = abs((bx - ax) * (qy - ay) - (qx - ax) * (by - ay)) / 2
+    else:
+        return False
+    return area > 0.5 * cw * ch
+
+
 def shapes(raw, kind, names):
     """Tidy the model's shapes into what draw_art draws, in the colours it really has. Each:
     {"s": rect|circle|oval|line|tri, "c": colour name, and its numbers on the canvas}."""
@@ -289,6 +308,8 @@ def shapes(raw, kind, names):
                 continue
             g["p"] = [[_num(p[0], 0, w, 0), _num(p[1], 0, h, 0)] for p in pts]
         else:
+            continue
+        if _swamps(g, kind):
             continue
         out.append(g)
         if len(out) >= MAX_SHAPES:
@@ -339,7 +360,8 @@ Respond with ONLY a JSON object:
   "thought": how you feel about starting it, one sentence"""
 
 KIND_NOTE = {
-    "drawing": "It's a drawing: lines and outlines mostly, a few filled shapes for the dark parts.",
+    "drawing": "It's a drawing: the paper is already there as the background (don't draw one). Lines and "
+               "outlines mostly, a few small filled shapes for the dark parts; a filled shape hides the lines under it.",
     "painting": "It's a painting: fill the canvas, background first (sky, ground), then the subject.",
     "sculpture": "It's a sculpture seen from the front, standing on its base at the bottom of the canvas: "
                  "build it up from the bottom, chunky shapes that touch, nothing floating.",
@@ -408,6 +430,8 @@ def draw_art(surface, kind, shp, rect, upto=None, ground=True):
     X = lambda x: rect.x + x * sx
     Y = lambda y: rect.y + y * sy
     for g in shp[:upto if upto is not None else len(shp)]:
+        if _swamps(g, kind):             # pieces planned before shapes() dropped these
+            continue
         c = rgb(g["c"])
         s = g["s"]
         if s == "rect":
