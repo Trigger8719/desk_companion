@@ -3,7 +3,8 @@
 Three kinds of art work (works.py runs them like its writing, over several sessions):
 
   drawing    at its desk, or out at a quiet spot: a sheet of paper, and a pencil (grey; one
-             lasts PENCIL_USES drawings), charcoal from a cooking mishap (black; 2 drawings
+             lasts 5 drawings), coloured pencils (one of each colour of paint but white, 5
+             drawings each), charcoal from a cooking mishap (black; 2 drawings
              a lump), a charcoal stick (black, 3 drawings) or berry ink (purple, with a reed
              brush; 2 drawings a pot)
   painting   at its easel in the garden: a canvas, and only the colours of paint it has
@@ -43,6 +44,8 @@ DRAW_TOOLS = {   # tool -> (colour name, rgb, drawings it lasts, where it's kept
     "charcoal": ("black", (38, 36, 42), 2, "pockets"),
     "berry ink": ("purple", (122, 52, 122), 2, "box"),
 }
+PENCILS = [c for c in PAINTS if c != "white"]    # coloured pencils (a white one wouldn't show on paper)
+DRAW_TOOLS.update({f"{c} pencil": (c, PAINTS[c], 5, "box") for c in PENCILS})
 MATERIALS = {"clay": ((184, 112, 82), (140, 82, 60)), "stone": ((158, 158, 164), (112, 112, 120))}
 COLOURS = dict(PAINTS, grey=(96, 96, 104), **{"paper": (246, 243, 232), "canvas": (238, 232, 214)})
 PAINT_USES = 2                  # paintings from one pot of a colour
@@ -51,11 +54,15 @@ SCULPT_NEED = 3                 # clay or stone for a sculpture
 MAX_SHAPES = 36
 STARTER = {"paper": 6, "pencil": 1, "canvas": 2, "red paint": 1, "yellow paint": 1, "blue paint": 1}
 KINDS = ("drawing", "painting", "sculpture")
-SUPPLY_NAMES = {"paper", "pencil", "canvas", "charcoal stick", "berry ink"} | {f"{c} paint" for c in PAINTS}
+SUPPLY_NAMES = ({"paper", "pencil", "canvas", "charcoal stick", "berry ink"} | {f"{c} paint" for c in PAINTS}
+                | {f"{c} pencil" for c in PENCILS})
+PENCIL_SET = ("red pencil", "yellow pencil", "blue pencil", "green pencil")
 ALIASES = {"pencils": ("pencil", 1), "a pencil": ("pencil", 1), "sheets of paper": ("paper", 1),
            "canvases": ("canvas", 1), "a canvas": ("canvas", 1), "paper sheets": ("paper", 1),
            "paints": (("red paint", "yellow paint", "blue paint"), 1),
-           "a paint set": (("red paint", "yellow paint", "blue paint"), 1)}
+           "a paint set": (("red paint", "yellow paint", "blue paint"), 1),
+           "coloured pencils": (PENCIL_SET, 1), "colored pencils": (PENCIL_SET, 1),
+           "a box of coloured pencils": (PENCIL_SET, 1)}
 # Colours that suit a subject, for asking Aaron for the right paint.
 HUES = {"moon": "white", "night": "black", "star": "white", "sun": "yellow", "sky": "blue", "sea": "blue",
         "water": "blue", "pond": "blue", "rain": "blue", "leaf": "green", "tree": "green", "grass": "green",
@@ -154,13 +161,15 @@ def _use(world, item, n=1):
 
 
 def wear_out(world, kind, shapes):
-    """It's finished: the pencil wears down, the paint pots it used get emptier. Returns the
+    """It's finished: the pencils it used wear down, the paint pots it used get emptier. Returns the
     supplies that ran out, to mention (and maybe ask for)."""
     used = {s["c"] for s in shapes}
     out = []
     worn = wear(world)
     if kind == "drawing":
-        tools = [t for t in draw_tools(world) if DRAW_TOOLS[t][0] in used][:1] or draw_tools(world)[:1]
+        have = draw_tools(world)
+        tools = [next(t for t in have if DRAW_TOOLS[t][0] == c) for c in {DRAW_TOOLS[t][0] for t in have} & used]
+        tools = tools or have[:1]
         for t in tools:
             worn[t] = worn.get(t, 0) + 1
             if worn[t] >= DRAW_TOOLS[t][2]:
@@ -201,6 +210,8 @@ def shortfall(world, kinds_wanted, wish=None):
                 return "paper", "I've run out of paper"
             if not draw_tools(world):
                 return "pencil", "my pencil's worn down to nothing"
+            if wish in PENCILS and wish not in palette(world, "drawing"):
+                return f"{wish} pencil", f"I've nothing {wish} to draw with"
     return None
 
 
@@ -386,7 +397,8 @@ def plan_prompt(mind, world, w, persona, me):
     kind = w["kind"]
     cw, ch = CANVAS[kind]
     pal = palette(world, kind)
-    tool = next(iter(draw_tools(world)), "pencil")
+    tools = draw_tools(world) or ["pencil"]
+    tool = tools[0] if len(tools) == 1 else ", ".join(tools[:-1]) + " and " + tools[-1]
     subs = "\n".join(f"- {a} ({b})" for a, b in subjects(mind)[:9]) or "- (nothing much yet: draw what's around you)"
     n_min, n_max = {"drawing": (8, 20), "painting": (12, 30), "sculpture": (6, 16)}[kind]
     return PLAN.format(persona=persona, self=me, kind=kind,

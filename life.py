@@ -477,7 +477,7 @@ class Life:
                 break
 
     def _ask_for_art(self):
-        """Short of paper, a pencil, canvas or paint for the art it wants to make: it asks Aaron
+        """Short of paper, pencils, canvas or paint for the art it wants to make: it asks Aaron
         (once a day at most), saying what it's for. Ignored, it makes do (art.py)."""
         d = self.daily()
         if d.get("art_asked") or random.random() > 0.01:
@@ -498,7 +498,7 @@ class Life:
         reason = why + (f": {subj}" if subj else "")
         if self.request(item, 1 if item != "paper" else 5, reason[:80]):
             d["art_asked"] = 1
-            if item == f"{self.mind.s.get('wish_colour')} paint":
+            if item in (f"{self.mind.s.get('wish_colour')} paint", f"{self.mind.s.get('wish_colour')} pencil"):
                 self.mind.s["wish_colour"] = None
 
     def _lapse_requests(self, today):
@@ -927,7 +927,8 @@ class Life:
 
     GIFTS = ["shiny pebble", "strawberry seeds", "pumpkin seeds", "blueberry seeds", "a tiny hat",
              "a marble", "string", "a ribbon", "sunflower seeds", "a seashell", "glass jar",
-             "paper", "canvas", "pencil", "green paint", "white paint", "orange paint", "purple paint"]
+             "paper", "canvas", "pencil", "green paint", "white paint", "orange paint", "purple paint",
+             "coloured pencils", "red pencil", "blue pencil", "green pencil"]
 
     TRINKETS = ["shiny pebble", "a marble", "a seashell", "a ribbon", "a tiny hat", "feather", "lost button",
                 "snail shell"]
@@ -946,7 +947,8 @@ class Life:
         return {"Seeds": [f"{c} seeds" for c in CROPS],
                 "Food": sorted(FOOD - set(CROPS)) + sorted(CROPS),
                 "Materials": sorted(mats),
-                "Art": ["paper", "pencil", "canvas", "charcoal stick"] + [f"{c} paint" for c in art.PAINTS],
+                "Art": (["paper", "pencil", "canvas", "charcoal stick"] + [f"{c} paint" for c in art.PAINTS]
+                        + [f"{c} pencil" for c in art.PENCILS]),
                 "Trinkets": list(cls.TRINKETS),
                 "Odd mushrooms": sorted(odd)}
 
