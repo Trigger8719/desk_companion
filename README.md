@@ -32,7 +32,8 @@ keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
 | `--simulate 7` | fast-forward a week offline with no window and print how it grew (see below) |
 
 **Touch / keys:** tap the creature to pat it · tap the mailbox or **Gift** (or G) to grant
-one of its requests or leave a surprise (a white envelope on the mailbox means it has posted
+one of its requests, leave a surprise, or **choose something** yourself (seeds, food, materials,
+art things, trinkets, odd mushrooms; pick how many, and leave several parcels at once) (a white envelope on the mailbox means it has posted
 you a letter: the first tap opens that) · drag anything it has built or made to move it ·
 **Chat** or Enter to talk · **Info** or Tab for its inner life, tap again for its skills,
 interests and belongings, its discoveries, its works, then its views · Ctrl+Q quits.

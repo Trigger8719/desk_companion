@@ -929,15 +929,41 @@ class Life:
              "a marble", "string", "a ribbon", "sunflower seeds", "a seashell", "glass jar",
              "paper", "canvas", "pencil", "green paint", "white paint", "orange paint", "purple paint"]
 
+    TRINKETS = ["shiny pebble", "a marble", "a seashell", "a ribbon", "a tiny hat", "feather", "lost button",
+                "snail shell"]
+
+    @classmethod
+    def giftable(cls):
+        """What you can choose to leave it (the Gift menu's "Choose something"), by kind: only
+        things the game already knows what to do with."""
+        import crafting
+        from world import CROPS, FOOD, GATHERABLE, UNUSUAL
+        mats = set(GATHERABLE) - {"pond water"}
+        for r in crafting.recipes():
+            mats |= set(r["materials"])
+        odd = set(UNUSUAL)
+        mats -= FOOD | odd | set(cls.TRINKETS) | {"fish", "pond water"}
+        return {"Seeds": [f"{c} seeds" for c in CROPS],
+                "Food": sorted(FOOD - set(CROPS)) + sorted(CROPS),
+                "Materials": sorted(mats),
+                "Art": ["paper", "pencil", "canvas", "charcoal stick"] + [f"{c} paint" for c in art.PAINTS],
+                "Trinkets": list(cls.TRINKETS),
+                "Odd mushrooms": sorted(odd)}
+
     def gift(self, item=None, qty=1):
         from world import MAX_MAILBOX
-        if len(self.world.d["mailbox"]) >= MAX_MAILBOX:
+        box = self.world.d["mailbox"]
+        same = next((g for g in box if item and g["item"] == item), None)
+        if not same and len(box) >= MAX_MAILBOX:
             self.notice("The mailbox is full. Let it collect what's there first.")
             return False
         if not item:
             item = random.choice(self.GIFTS)
             qty = 5 if item == "paper" else qty                # a pad, not a sheet
-        self.world.d["mailbox"].append({"item": item, "qty": qty})
+        if same:
+            same["qty"] += qty                                 # another of the same, in the same parcel
+        else:
+            box.append({"item": item, "qty": qty})
         if random.random() < 0.4:
             works.add_idea(self.mind, "letter", f"thank Aaron for the {item} (or have a word about it)", "gift")
         self.notice(f"You left {qty} {item} in the mailbox" if qty > 1 else f"You left {item} in the mailbox")

@@ -163,12 +163,12 @@ def main():
                     view.panel = (view.panel + 1) % 6
                 elif ev.key == pygame.K_ESCAPE:
                     view.panel = 0
-                    view.gift_menu = False
+                    view.gift_menu, view.gift_pick = False, None
                     if view.letter:
                         life.read_letter(view.letter)
                         view.letter = None
                 elif ev.key == pygame.K_g:
-                    view.gift_menu = not view.gift_menu
+                    view.gift_menu, view.gift_pick = not view.gift_menu, None
                 elif ev.key == pygame.K_F11:
                     pygame.display.toggle_fullscreen()
             elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:   # also touch taps
@@ -181,7 +181,22 @@ def main():
                             life.answer_pitch(view.letter["pitch"], ans)
                     life.read_letter(view.letter)
                     view.letter = None
+                elif view.gift_menu and view.gift_pick:          # choosing a gift yourself
+                    picked = next((k for k in view.buttons if k.startswith(("tab:", "pick:", "qty")) and hit(k)), None)
+                    if picked and picked.startswith("tab:"):
+                        view.gift_pick = picked[4:]
+                    elif picked and picked.startswith("pick:"):
+                        life.gift(picked[5:], view.gift_qty)
+                    elif picked == "qty-":
+                        view.gift_qty = max(1, view.gift_qty - 1)
+                    elif picked == "qty+":
+                        view.gift_qty = min(10, view.gift_qty + 1)
+                    elif not picked:                             # Done, or anywhere else
+                        view.gift_menu, view.gift_pick = False, None
                 elif view.gift_menu:
+                    if hit("choose"):
+                        view.gift_pick, view.gift_qty = "Seeds", 1
+                        continue
                     reqs = life.mind.open_requests()
                     for i, r in enumerate(reqs[:4]):
                         if hit(f"give:{i}"):

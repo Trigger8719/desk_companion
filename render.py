@@ -94,6 +94,8 @@ class Renderer:
         self.panel = 0           # 0 closed, 1 = its self, 2 = its things, 3 = its discoveries, 4 = its works
         self.letter = None       # a letter from the mailbox, open on screen
         self.gift_menu = False
+        self.gift_pick = None        # with the gift menu open: the kind of thing you're choosing from
+        self.gift_qty = 1
         self.dragging = None     # a build/decoration being moved by touch
         self.drag_pos = (0, 0)
 
@@ -1742,8 +1744,10 @@ class Renderer:
     def _gift_menu(self, life):
         if not self.gift_menu:
             return
+        if self.gift_pick:
+            return self._gift_picker(life)
         reqs = life.mind.open_requests()[:4]
-        w, h = 380, 70 + 40 * (len(reqs) + 2)
+        w, h = 380, 70 + 40 * (len(reqs) + 3)
         x0, y0 = (SW - w) // 2, max(10, (MAP_H * T - h) // 2)
         surf = pygame.Surface((w, h), pygame.SRCALPHA)
         surf.fill((25, 22, 32, 240))
@@ -1753,7 +1757,8 @@ class Renderer:
         self.screen.blit(self.font.render(title, True, (255, 220, 150)), (x0 + 16, y0 + 14))
         y = y0 + 42
         options = [(f"give:{i}", f"Give {r['qty']} {r['item']}", r.get("reason", "")) for i, r in enumerate(reqs)]
-        options += [("surprise", "A surprise gift", ""), ("close_gift", "Never mind", "")]
+        options += [("surprise", "A surprise gift", ""), ("choose", "Choose something...", ""),
+                    ("close_gift", "Never mind", "")]
         for key, label, sub in options:
             r = pygame.Rect(x0 + 14, y, w - 28, 34)
             pygame.draw.rect(self.screen, (85, 70, 100) if key != "close_gift" else (60, 52, 70), r, border_radius=6)
@@ -1762,6 +1767,57 @@ class Renderer:
                 self.screen.blit(self.small.render(sub[:52], True, (200, 190, 210)), (r.x + 10, r.y + 19))
             self.buttons[key] = r
             y += 40
+
+    def _gift_picker(self, life):
+        """Choosing a gift yourself: a tab for each kind of thing, the things, and how many."""
+        kinds = life.giftable()
+        if self.gift_pick not in kinds:
+            self.gift_pick = next(iter(kinds))
+        w, h = 600, MAP_H * T - 24
+        x0, y0 = (SW - w) // 2, 12
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        surf.fill((25, 22, 32, 244))
+        self.screen.blit(surf, (x0, y0))
+        pygame.draw.rect(self.screen, (110, 95, 125), (x0, y0, w, h), 2, border_radius=6)
+        for k in [k for k in self.buttons if k.startswith(("tab:", "pick:", "qty"))]:
+            del self.buttons[k]
+        self.screen.blit(self.font.render("Leave it something of your choice", True, (255, 220, 150)), (x0 + 16, y0 + 10))
+        tx, ty = x0 + 12, y0 + 36
+        for kind in kinds:                                  # tabs
+            label = self.small.render(kind, True, (245, 235, 220))
+            r = pygame.Rect(tx, ty, label.get_width() + 18, 24)
+            pygame.draw.rect(self.screen, (120, 95, 140) if kind == self.gift_pick else (60, 52, 70), r, border_radius=5)
+            self.screen.blit(label, (r.x + 9, r.centery - label.get_height() // 2))
+            self.buttons[f"tab:{kind}"] = r
+            tx = r.right + 6
+        cols, bw, bh = 3, (w - 24 - 2 * 8) // 3, 28
+        box = {g["item"]: g["qty"] for g in life.world.d["mailbox"]}
+        for i, item in enumerate(kinds[self.gift_pick]):
+            r = pygame.Rect(x0 + 12 + (i % cols) * (bw + 8), ty + 34 + (i // cols) * (bh + 6), bw, bh)
+            if r.bottom > y0 + h - 56:
+                break
+            pygame.draw.rect(self.screen, (85, 70, 100), r, border_radius=6)
+            self.screen.blit(self.small.render(item, True, (245, 235, 220)), (r.x + 9, r.centery - self.small.get_height() // 2))
+            if item in box:                                  # already in the mailbox
+                t = self.small.render(f"x{box[item]}", True, (250, 220, 120))
+                self.screen.blit(t, (r.right - 8 - t.get_width(), r.centery - t.get_height() // 2))
+            self.buttons[f"pick:{item}"] = r
+        by = y0 + h - 46
+        self.screen.blit(self.font.render("How many:", True, (220, 210, 230)), (x0 + 16, by + 7))
+        for j, (key, label) in enumerate((("qty-", "-"), ("qty_n", str(self.gift_qty)), ("qty+", "+"))):
+            r = pygame.Rect(x0 + 120 + j * 44, by, 38, 32)
+            pygame.draw.rect(self.screen, (60, 52, 70) if key == "qty_n" else (85, 70, 100), r, border_radius=6)
+            t = self.font.render(label, True, (245, 235, 220))
+            self.screen.blit(t, (r.centerx - t.get_width() // 2, r.centery - t.get_height() // 2))
+            self.buttons[key] = r
+        n = len(life.world.d["mailbox"])
+        for i, l in enumerate(("tap a thing to put it", f"in the mailbox ({n} of 6 parcels)")):
+            self.screen.blit(self.small.render(l, True, (180, 170, 190)), (x0 + 270, by + 1 + i * (self.small.get_height() + 1)))
+        r = pygame.Rect(x0 + w - 110, by, 96, 32)
+        pygame.draw.rect(self.screen, (60, 52, 70), r, border_radius=6)
+        t = self.font.render("Done", True, (245, 235, 220))
+        self.screen.blit(t, (r.centerx - t.get_width() // 2, r.centery - t.get_height() // 2))
+        self.buttons["close_gift"] = r
 
     def _drag_ghost(self):
         if not self.dragging:
