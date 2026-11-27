@@ -152,7 +152,7 @@ SHEET_FIELDS = {             # field: (what it is, list or not)
 }
 CATCHPHRASE_REST = 45 * 60   # seconds a catchphrase stays out of its prompts after it says one
 NOTABLE = {"discovered", "gift", "request", "built", "catch", "bottle", "potion", "skill", "setback",
-           "changed mind", "grew", "place"}   # event kinds worth reflecting on
+           "changed mind", "grew", "place", "trade"}   # event kinds worth reflecting on
 
 SKILLS = ["farming", "foraging", "building", "art", "research", "alchemy", "fishing", "cooking", "mining", "smithing"]
 # Which interest makes which activity more attractive.

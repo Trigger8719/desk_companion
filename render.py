@@ -288,6 +288,28 @@ class Renderer:
                 for wx, wy in wheel:
                     pygame.draw.circle(s, OUTLINE, (wx, wy), 4)
 
+    def _peddler(self, life):
+        """The travelling peddler's cart, on Wednesdays (peddler.py)."""
+        import peddler
+        p = life.world.d.get("peddler") or {}
+        if not peddler.here(life.world, life.clock) or p.get("day") != life.clock.now().date().isoformat():
+            return
+        s, (x, y) = self.screen, (peddler.SPOT[0] * T, peddler.SPOT[1] * T)
+        shadow(s, (x - 6, y + 24, T + 16, 8), 70)
+        pygame.draw.rect(s, OUTLINE, (x - 6, y + 6, T + 8, 18), border_radius=3)
+        pygame.draw.rect(s, (150, 60, 70), (x - 5, y + 7, T + 6, 16), border_radius=3)
+        for i, c in enumerate(((240, 200, 90), (120, 180, 220), (200, 120, 200))):
+            pygame.draw.rect(s, c, (x - 2 + i * 10, y + 2, 8, 6), border_radius=2)
+        for wx in (x + 1, x + T - 3):
+            pygame.draw.circle(s, OUTLINE, (wx, y + 25), 5)
+            pygame.draw.circle(s, WOOD, (wx, y + 25), 3)
+        hx = x + T + 10                                   # the peddler: a hooded figure with a lantern
+        pygame.draw.polygon(s, OUTLINE, [(hx - 8, y + 28), (hx, y + 2), (hx + 8, y + 28)])
+        pygame.draw.polygon(s, (80, 70, 120), [(hx - 7, y + 27), (hx, y + 4), (hx + 7, y + 27)])
+        pygame.draw.circle(s, (30, 26, 40), (hx, y + 10), 4)
+        pygame.draw.circle(s, (250, 230, 140), (hx - 1, y + 9), 1)
+        pygame.draw.circle(s, (250, 230, 140), (hx + 2, y + 9), 1)
+
     def _rubble(self, s, x, y, big=False, dark=False):
         rnd = random.Random(x + y * 7)
         for _ in range(9 if big else 6):
@@ -1437,7 +1459,7 @@ class Renderer:
             line(err, col=(250, 150, 150))
         # right column
         x, y = 420, 30
-        line(f"Pockets {len(w.inventory)}/{w.pocket_slots()}", self.font, (255, 220, 150))
+        line(f"Pockets {len(w.inventory)}/{w.pocket_slots()}   ·   {w.d.get('coins', 0)} coins", self.font, (255, 220, 150))
         line(", ".join(f"{k} x{v}" for k, v in w.inventory.items()) or "empty", width=340)
         if w.d["tools"]:
             line("Tools: " + ", ".join(t["kind"] for t in w.d["tools"]), col=(200, 220, 255))
@@ -1529,6 +1551,7 @@ class Renderer:
             self._forage(w)
             self._mailbox_flag(w)
             self._build_life(life)
+            self._peddler(life)
             self._creature(life.body, life.mind)
             self._weather_and_light(w, life.clock, life)
             self._lantern_glow(life)

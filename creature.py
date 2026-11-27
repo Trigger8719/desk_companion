@@ -14,6 +14,7 @@ import config
 import crafting
 import areas
 import discovery
+import peddler
 import potions
 from world import (BED, CATCHES, CROPS, DOOR, FOOD, GATHERABLE, INSIDE, RAW_FOOD, SPOTS, UNUSUAL, UNUSUAL_CHANCE,
                    H, W, in_house)
@@ -316,6 +317,10 @@ class Creature:
             add("ride", 0.3 + 0.9 * m["silliness"], self._plan_ride)
         if w.weather in ("rain", "snow") and not mind.has("homebody"):
             add("play", 0.2 + 0.9 * m["silliness"], self._plan_puddles if w.weather == "rain" else self._plan_snowman)
+        p = w.d.get("peddler") or {}
+        if peddler.here(w, clock) and p.get("day") == clock.now().date().isoformat() \
+                and not mind.s["daily"].get("traded"):
+            add("trade", 2.5, self._plan_trade)
         held = potions.potions_held(w)
         if held and not self.effect:
             add("drink", 0.2 + 1.2 * mind.s["boredom"] + 0.8 * max(0, m["silliness"] - 0.4), lambda: self._plan_drink(held))
@@ -597,6 +602,66 @@ class Creature:
                 self.say(random.choice(["He's called Gerald.", "My finest work.", "It's me! But cold."]), "say")
         return [Step("goto", SPOTS["meadow"], label="rolling a big snowball"),
                 Step("do", secs=random.uniform(20, 30), pose="work", fn=done, label="building a snowman")]
+
+    def _plan_trade(self):
+        """Off to the peddler's cart: sell the spares, buy what it needs (peddler.py)."""
+        def done():
+            w, m = self.world, self.mind
+            m.s["daily"]["traded"] = 1
+            p = w.d["peddler"]
+            coins, sold = w.d.get("coins", 0), []
+            for item in sorted(set(w.chest) | set(w.inventory)):
+                have = w.chest.get(item, 0) + w.inventory.get(item, 0)
+                keep = 1 if item in peddler.TREASURE_PRICE and not self._junk(item) else min(have, self._keep_at_most(item))
+                extra = have - keep
+                if extra <= 0 or item.endswith(" seeds"):
+                    continue
+                for store in (w.chest, w.inventory):
+                    take = min(extra, store.get(item, 0))
+                    if take:
+                        store[item] -= take
+                        extra -= take
+                        if not store[item]:
+                            del store[item]
+                n = have - keep
+                coins += n * peddler.price_of(item)
+                sold.append(f"{n} {item}")
+            wants = []
+            proj = crafting.get(m.s.get("project"))
+            if proj:
+                wants += [k for k in crafting.missing(proj, w) if k in p["stock"]]
+            wants += [r["item"] for r in m.open_requests() if r["item"] in p["stock"]]
+            if not w.seeds():
+                wants += [k for k in p["stock"] if k.endswith(" seeds")][:2]
+            if random.random() < 0.3 + 0.3 * m.mood["silliness"]:            # something it just fancies
+                wants += [k for k in p["stock"] if k in ("a tiny hat", "a marble", "a ribbon", "suspicious map")][:1]
+            bought = []
+            for item in dict.fromkeys(wants):
+                price = p["stock"][item]
+                if coins >= price and (w.add_item(item) or w.add_item(item, 1, "chest")):
+                    coins -= price
+                    bought.append(item)
+                    m.saw(item)
+                    for r in m.open_requests():
+                        if r["item"] == item:
+                            r["status"] = "bought"
+            w.d["coins"] = coins
+            p["sold"] += len(sold)
+            p["bought"] += bought
+            m.practice("foraging", 1)
+            if sold or bought:
+                m.enjoy(happiness=0.1 + 0.05 * len(bought))
+                m.event("traded with the peddler: " + (f"sold {', '.join(sold[:3])}" if sold else "sold nothing")
+                        + (f"; bought {', '.join(bought)}" if bought else "") + f" ({coins} coin{'' if coins == 1 else 's'} left)", "trade")
+                if "suspicious map" in bought:
+                    m.nudge(curiosity=0.15)
+                    m.event("the peddler's map shows the farm, the woods... and an X. It's probably nothing.")
+            self.say(random.choice(peddler.LINES) if not bought else
+                     random.choice([f"A {bought[0]}! Bargain.", "Pleasure doing business.", "I am a shrewd negotiator."]),
+                     "say")
+            self.emote_("♪" if bought else "~")
+        return [Step("goto", (peddler.SPOT[0], peddler.SPOT[1] + 1), label="off to the peddler's cart"),
+                Step("do", secs=random.uniform(12, 20), pose="work", fn=done, label="haggling with the peddler")]
 
     def _plan_fish(self):
         spot = SPOTS["pond"]

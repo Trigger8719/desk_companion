@@ -52,6 +52,13 @@ The mine and tower add mining and smithing trees, repairs, four stranger alembic
 minecart rides. It jumps in puddles when it rains and builds snowmen when it snows.
 52 recipes across 8 trees in all (`page_3.png`).
 
+## The travelling peddler (added after the rest)
+
+Every Wednesday a peddler parks a cart by the farm path (`screenshots/peddler.png`). The
+creature sells its spares and junk for coins and buys project parts, things it asked you for,
+seeds, or a hat it fancies. String and glass jars are always in stock, so a creature whose
+requests you ignore can still get what it needs, just more slowly.
+
 ## Bugs found and fixed along the way
 
 - **Gifts were being lost.** When the chest was full, things from the mailbox were deleted.
@@ -83,5 +90,4 @@ with `python3 main.py --reset` so a new creature grows up through all of this.
 
 - A short real-model run (a few hours of real time on a test creature) to see the character
   sheet and reflections working together, and check catchphrases are now sparing.
-- The travelling peddler and a small economy (selling what it clears out).
 - Evening and night content: it sleeps at 17:00, so the telescope's night sky is rarely seen.

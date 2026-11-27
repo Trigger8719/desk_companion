@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 import config
 
 import areas
+import peddler
 
 W, H = config.WORLD_W, config.WORLD_H          # the whole world (several areas; see areas.py)
 AW, AH = config.MAP_W, config.MAP_H            # one area: the farm is the first
@@ -414,7 +415,7 @@ class World:
                 f"Things to forage nearby: {len(self.d['forage'])}. {areas.describe_places(self)}\n"
                 f"Pockets ({len(self.inventory)}/{self.pocket_slots()} slots): {inv}. "
                 f"Chest at home ({len(self.chest)}/{self.chest_slots()} slots): {chest}. "
-                f"Things you've built: {builds or 'nothing yet'}.")
+                f"Things you've built: {builds or 'nothing yet'}. {peddler.describe(self, clock)}")
 
     def till(self, x, y):
         self.d["ground"][y][x] = "soil"
@@ -656,6 +657,9 @@ class World:
                 self.d["decor"] = [x for x in self.d["decor"] if x.get("kind") != "snowman"]
                 self._walk = None
                 news.append("my snowman melted overnight")
+        if d.weekday() == peddler.DAY:             # the travelling peddler's day
+            peddler.arrive(self, d.isoformat())
+            news.append("the travelling peddler's cart is parked by the path today")
         self.d["forage"] = [f for f in self.d["forage"] if random.random() < 0.5]
         self.spawn_forage(random.randint(3, 5))
         self.d["day"] = d.isoformat()

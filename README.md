@@ -182,6 +182,12 @@ something it does (`areas.py`):
   nonsense), a shelf of **arcane tomes** (books in `library/arcane/`, only read up there),
   and broken **stairs** up to a **telescope** (rope from you, and it can stargaze).
 - **Weather play:** it jumps in puddles when it rains and builds snowmen when it snows.
+- **The travelling peddler** parks a cart by the farm path every Wednesday, 10:00 to 15:00
+  (`peddler.py`). It sells what it would otherwise throw out in a clear-out (junk, excess,
+  spare treasures: a gem fetches 6 coins, a golden carp 8) and buys what it needs: parts for
+  its project, things it has asked you for (the request closes), seeds, or a hat it simply
+  fancies. String and glass jars are always in stock, so it can get by even if you never
+  grant a request. Coins show on the second Info page.
 
 Screenshots of each place are in `docs/screenshots/`.
 
