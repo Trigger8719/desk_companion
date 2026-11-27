@@ -16,7 +16,8 @@ balance targets below, and any problems (errors, bad replies).
   --you WHAT         what you do, as it lives:
                        away       nothing at all (the default)
                        requests   on most workdays you drop in much of what it asked for (each
-                                  request 70% likely), and sometimes don't; no pats or chats
+                                  request 70% likely), and sometimes don't, and answer its pitches
+                                  (55% yes, 25% no); no pats or chats
                        attentive  pats now and then, a chat a day, every request granted
   --seed N           repeat the same run more or less exactly
   --sim-dir PATH     where to keep the simulated life (default: a new temporary folder)
@@ -163,6 +164,14 @@ def _report_time_and_tokens(life, brain):
     done = Counter(life.mind.s.get("works_done", {}))
     print(f"Works finished: {', '.join(f'{n} {k}' for k, n in done.items()) or 'none'}"
           f"   letters posted: {len(life.world.d.get('outbox', []))}")
+    s = life.mind.s
+    vs = s.get("views", [])
+    print(f"Views: {len(vs)} held, pondered {s.get('pondered', 0)} times, changed its mind {s.get('minds_changed', 0)} times"
+          + (f"; firmest: {max(vs, key=lambda v: v['sure'])['stance']}" if vs else ""))
+    ps = Counter(p["status"] for p in s.get("pitches", []))
+    built = [b["kind"] for b in life.world.d["builds"] if b.get("shapes")]
+    print(f"Pitches: {', '.join(f'{n} {k}' for k, n in ps.items()) or 'none'}"
+          + (f"; built its own: {', '.join(built)}" if built else ""))
     workdays = [d for d, u in brain.usage.items() if sum(u.values()) > 2000]
     if workdays:
         print("Tokens a real day would use (estimated), per workday: " + "   ".join(
@@ -483,6 +492,12 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
                     for r in life.mind.open_requests():
                         if random.random() < GRANT_CHANCE:
                             life.gift(r["item"], r["qty"])
+                    import pitches
+                    p = pitches.open_pitch(life.mind)
+                    if p:                                     # read its pitch and answer it, mostly yes
+                        life.answer_pitch(p["id"], random.choices(["approve", "no", "later"], [0.55, 0.25, 0.2])[0])
+                        for l in life.world.d.get("outbox", []):
+                            life.read_letter(l)
             if you == "attentive" and life.awake_time() and now.hour != last_hour:
                 last_hour = now.hour
                 if random.random() < 0.4:

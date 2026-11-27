@@ -48,6 +48,7 @@ from datetime import datetime
 
 import art
 import config
+import views
 from mind import LOUNGE_TIME, clamp
 
 KINDS = {   # key: the activity it counts as; parts: (fewest, most); words: per part
@@ -405,7 +406,8 @@ Respond with ONLY a JSON object:
   "blurb": one sentence about it, for your shelf
   "thought": how you feel now it's done, one sentence
   "next_idea": {{"kind": "story", "poem", "essay", "letter" or "question", "about": one sentence}} for
-               something it makes you want to write or find out next, or null"""
+               something it makes you want to write or find out next, or null
+  "view": {{"topic": 1-3 words, "stance": what writing it has left you thinking, one sentence}} or null"""
 
 FINISH_ASK = {"poem": ("Read your draft back and revise it into its final form.", "the finished poem"),
               "story": ("Write its ending: a last scene, an epilogue or a moral, in your way.", "the ending"),
@@ -446,6 +448,7 @@ Respond with ONLY a JSON object:
   "content": the paper itself
   "finding": your conclusion, one sentence
   "follow_ups": [up to 2 new questions it leaves you with]
+  "view": what you now think about it, as your own position, one sentence, or null
   "thought": how you feel about it, one sentence"""
 
 
@@ -537,6 +540,7 @@ def apply(mind, w, r, day, world=None):
         nxt = r.get("next_idea")
         if isinstance(nxt, dict):
             add_idea(mind, nxt.get("kind", ""), nxt.get("about"), "finished", w.get("topic"))
+        views.from_answer(mind, r, f"writing my {kind} '{w['title']}'", w.get("topic"), day)
         advance(w, day)
         finished(mind, w)
         return thought or f"Finished! '{w['title']}'."
@@ -571,6 +575,9 @@ def apply(mind, w, r, day, world=None):
         w["finding"] = finding
         if finding:
             mind.s["knowledge"] = (mind.s["knowledge"] + [finding])[-20:]
+            views.notice(mind, finding, "my research")
+        views.from_answer(mind, r, f"my inquiry '{w['title']}'" + (f", which found {finding}" if finding else ""),
+                          w.get("topic") or w["idea"][:30], day)
         for q in (r.get("follow_ups") or [])[:2] if isinstance(r.get("follow_ups"), list) else []:
             add_idea(mind, "thread", q, "inquiry", w.get("topic"))
         mind.practice("research", 2)

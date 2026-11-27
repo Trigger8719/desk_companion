@@ -378,7 +378,7 @@ class OfflineBrain:
 
     MARKS = ["ART: PLAN", "ART: FINISH", "WRITING: PLAN", "WRITING: PART", "WRITING: LETTER", "WRITING: FINISH", "INQUIRY: NOTES",
              "INQUIRY: WRITE-UP", "READING.", "A MOMENT TO REFLECT", "NIGHTLY", "WEEKEND DREAM", "EVOLVE",
-             "WEEKEND IDENTITY REVIEW", "MAKE SOMETHING", "RESEARCH.", "A MESSAGE IN A BOTTLE", "NAME YOURSELF"]
+             "WEEKEND IDENTITY REVIEW", "CONTEMPLATE", "DESIGN SOMETHING TO BUILD", "MAKE SOMETHING", "RESEARCH.", "A MESSAGE IN A BOTTLE", "NAME YOURSELF"]
 
     @staticmethod
     def estimate(system, messages, max_tokens):
@@ -539,6 +539,11 @@ class OfflineBrain:
                "As I have always said.", "Well, that's ominous.", "Splendiferous!", "Hmph. Typical.",
                "The turnips are watching.", "I meant to do that."]
 
+    @staticmethod
+    def _stance(t):
+        return random.choice([f"{t} is underrated", f"{t} is mostly nonsense", f"nobody really understands {t}",
+                              f"{t} is lonelier than it looks", f"{t} is better in the rain", f"{t} is secretly about time"])
+
     def _sheet_edit(self, many=False):
         """Canned edits to the character sheet, as a real model might make them."""
         out = {}
@@ -567,7 +572,34 @@ class OfflineBrain:
             t = random.choice(self.mind.s["passions"])     # a real model leans on what it loves
         work = self._fake_work(system, t)
         if work:
+            if ("WRITE-UP" in system or "WRITING: FINISH" in system) and random.random() < 0.5:
+                work["view"] = self._stance(t) if "WRITE-UP" in system else {"topic": t, "stance": self._stance(t)}
             return work
+        if "CONTEMPLATE" in system:
+            topic = re.search(r"think properly about (.+?)\.\n", system)
+            topic = topic.group(1) if topic else t
+            held = re.search(r'thought so far: "(.+?)"', system)
+            verdict = random.choices(["hold", "firmer", "softer", "revise", "drop"], [3, 3, 2, 1.5, 0.3])[0] \
+                if held else "revise"
+            return {"verdict": verdict, "stance": self._stance(topic) if verdict == "revise" or not held else held.group(1),
+                    "why": f"because of everything I know about {topic}, which is some", "would_change":
+                    f"a really good argument about {topic}, with pictures", "thought": f"Hmm. {topic.capitalize()}.",
+                    "say": random.choice(["", "", f"Aaron, I've been thinking about {topic}."]),
+                    "idea": {"kind": random.choice(["essay", "letter", "question"]), "about": f"why {self._stance(topic)}"}
+                    if random.random() < 0.3 else None}
+        if "DESIGN SOMETHING TO BUILD" in system:
+            effect = random.choice(["seat", "beauty", "bird_feeder", "lantern", "storage", "scarecrow"])
+            return {"name": f"{t.split()[-1]} {random.choice(['tower', 'nook', 'arch', 'house', 'shrine', 'perch'])}"
+                            f"{random.randint(1, 99)}",
+                    "desc": f"a little something for {t}", "effect": effect, "wish": random.choice([None, f"to sing about {t}"]),
+                    "place": random.choice(["garden", "pond", "farm", "house"]),
+                    "materials": {"wood": random.randint(2, 5), random.choice(["stone", "twig", "clay", "string"]): 2},
+                    "sessions": random.randint(2, 5),
+                    "shapes": [{"shape": "rect", "x": 4, "y": 6, "w": 8, "h": 10, "colour": "brown"},
+                               {"shape": "triangle", "points": [[3, 6], [13, 6], [8, 1]], "colour": "red"},
+                               {"shape": "circle", "x": 8, "y": 10, "r": 2, "colour": "yellow"}],
+                    "letter": f"Dear Aaron, I have had an idea. It is about {t}. Please may I build it? It would be "
+                              f"wonderful and only a bit wobbly.", "thought": "I hope he says yes."}
         if "NAME YOURSELF" in system:
             manner = next((m for m in self.VOICES if m in system), "irreverent")
             return {"name": random.choice(["Pib", "Wobble", "Nib", "Sprocket"]),
@@ -613,7 +645,8 @@ class OfflineBrain:
         if "READING." in system:
             return {"takeaway": f"Books are mostly about {t}, if you squint.", "thought": "Huh!",
                     "say": "Aaron, did you know this?" if random.random() < 0.5 else "",
-                    "question": f"Does {t} know about this?", "mood_shift": {"curiosity": 0.05}}
+                    "question": f"Does {t} know about this?", "mood_shift": {"curiosity": 0.05},
+                    "view": {"topic": t, "stance": self._stance(t)} if random.random() < 0.25 else None}
         if "A MOMENT TO REFLECT" in system:
             return {"thought": f"Well. That changes things about {t}.", "sheet": self._sheet_edit(many=True),
                     "temperament": self._nudge(0.05),

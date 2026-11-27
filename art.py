@@ -33,7 +33,7 @@ import re
 
 from mind import clamp
 
-CANVAS = {"drawing": (32, 24), "painting": (32, 24), "sculpture": (16, 24)}
+CANVAS = {"drawing": (32, 24), "painting": (32, 24), "sculpture": (16, 24), "design": (16, 16)}   # design: pitches.py
 PAINTS = {"red": (205, 62, 55), "orange": (232, 142, 52), "yellow": (240, 210, 70), "green": (82, 160, 82),
           "blue": (72, 112, 200), "purple": (142, 82, 172), "white": (246, 245, 238), "brown": (132, 92, 57),
           "black": (38, 36, 42), "pink": (238, 150, 170)}

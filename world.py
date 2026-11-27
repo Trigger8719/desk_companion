@@ -558,6 +558,8 @@ class World:
     def add_build(self, recipe, tile, day):
         rec = {"kind": recipe["name"], "effect": recipe.get("effect", "beauty"),
                "amount": recipe.get("amount", 0), "day": day}
+        if recipe.get("shapes"):                  # one it designed itself (pitches.py): drawn from its sketch
+            rec["shapes"] = recipe["shapes"]
         if recipe.get("place") == "tool":
             self.d["tools"].append(rec)
             return True

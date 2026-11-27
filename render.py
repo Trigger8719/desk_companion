@@ -327,6 +327,10 @@ class Renderer:
         e, kind = b.get("effect"), b.get("kind", "")
         cx = x + T // 2
         shadow(s, (x + 5, y + 24, T - 10, 7), 60)
+        if b.get("shapes"):                          # one it designed itself (pitches.py)
+            import art
+            art.draw_art(s, "design", b["shapes"], pygame.Rect(x + 1, y - 4, T - 2, T + 2), ground=False)
+            return
         if e == "storage":
             r = pygame.Rect(x + 4, y + 8, T - 8, 21)
             pygame.draw.rect(s, OUTLINE, r.inflate(2, 2), border_radius=2)
@@ -1318,6 +1322,8 @@ class Renderer:
             return self._discoveries_panel(life)
         if self.panel == 4:
             return self._works_panel(life)
+        if self.panel == 5:
+            return self._views_panel(life)
         s, m = self.screen, life.mind.s
         surf = pygame.Surface((SW - 40, MAP_H * T - 40), pygame.SRCALPHA)
         surf.fill((25, 22, 32, 230))
@@ -1518,13 +1524,60 @@ class Renderer:
         hint = self.small.render("Saved in creations/  ·  tap to close", True, (160, 150, 170))
         s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
 
+    def _views_panel(self, life):
+        """What it thinks (views.py): each view, how sure it is, and how it has changed; and its
+        pitches (pitches.py)."""
+        import views
+        import pitches
+        s, mind = self.screen, life.mind
+        surf = pygame.Surface((SW - 40, MAP_H * T - 40), pygame.SRCALPHA)
+        surf.fill((25, 22, 32, 230))
+        s.blit(surf, (20, 20))
+        x, y = 34, 30
+        bottom = MAP_H * T - 44
+
+        def line(text, font=None, col=(240, 235, 225), width=350, most=2):
+            nonlocal y
+            for l in self.wrap(text, font or self.small, width)[:most]:
+                if y > bottom:
+                    return
+                s.blit((font or self.small).render(l, True, col), (x, y))
+                y += (font or self.small).get_height() + 1
+        line("What it thinks", self.font, (255, 220, 150))
+        vs = sorted(views.views(mind), key=lambda v: -v["sure"])
+        if not vs:
+            line("nothing it's made its mind up about yet", col=(160, 150, 170))
+        for i, v in enumerate(vs):
+            if i == (len(vs) + 1) // 2 and x == 34:
+                x, y = 410, 30 + self.font.get_height() + 1
+            line(v["topic"].capitalize(), col=(180, 240, 180), most=1)
+            pygame.draw.rect(s, (70, 60, 80), (x + 290, y - 10, 50, 6))
+            pygame.draw.rect(s, (230, 190, 110), (x + 290, y - 10, int(50 * v["sure"]), 6))
+            line(v["stance"], col=(225, 215, 195))
+            if v["history"]:
+                line(f"used to think: {v['history'][-1]['was']}", col=(165, 155, 180), most=1)
+            y += 4
+        p = pitches.open_pitch(mind) or next(iter(pitches.pitches(mind)[::-1]), None)
+        if p and y < bottom - 40:
+            y += 4
+            state = {"posted": "waiting for your answer (in the mailbox)", "approved": "you said yes",
+                     "declined": "you said no", "lapsed": "never answered"}.get(p["status"], p["status"])
+            line(f"Its latest design: the {p['name']}, {state}", col=(250, 220, 120), most=2)
+        hint = self.small.render(f"changed its mind {mind.s.get('minds_changed', 0)} times  ·  creations/views.md"
+                                 "  ·  tap to close", True, (160, 150, 170))
+        s.blit(hint, (SW - 30 - hint.get_width(), MAP_H * T - 34))
+
     def _letter(self, life):
-        """A letter it posted, opened from the mailbox."""
+        """A letter it posted, opened from the mailbox. A pitch (pitches.py) comes with its sketch
+        and three answers."""
+        import pitches
         if not self.letter:
             return
         l = self.letter
-        w, h = 520, MAP_H * T - 60
+        p = pitches.get(life.mind, l["pitch"]) if l.get("pitch") else None
+        w, h = 520 if not p else 640, MAP_H * T - 60
         x0, y0 = (SW - w) // 2, 30
+        text_w = w - 40 - (150 if p else 0)
         pygame.draw.rect(self.screen, (238, 228, 205), (x0, y0, w, h), border_radius=4)
         pygame.draw.rect(self.screen, (170, 150, 120), (x0, y0, w, h), 2, border_radius=4)
         y = y0 + 14
@@ -1532,12 +1585,40 @@ class Renderer:
         self.screen.blit(self.small.render(head, True, (110, 90, 70)), (x0 + 18, y))
         y += self.small.get_height() + 8
         for para in l["text"].splitlines():
-            for ln in self.wrap(para, self.font, w - 40) or [""]:
-                if y > y0 + h - 36:
+            for ln in self.wrap(para, self.font, text_w) or [""]:
+                if y > y0 + h - (36 if not p else 120):
                     break
                 self.screen.blit(self.font.render(ln, True, (50, 40, 35)), (x0 + 18, y))
                 y += self.font.get_height() + 2
-        hint = self.small.render("tap to fold it up", True, (130, 110, 90))
+        for k in ("pitch:approve", "pitch:later", "pitch:no"):
+            self.buttons.pop(k, None)
+        if p:
+            import art
+            r = pygame.Rect(x0 + w - 150, y0 + 20, 128, 128)
+            pygame.draw.rect(self.screen, (250, 247, 238), r)
+            pygame.draw.rect(self.screen, (170, 150, 120), r, 1)
+            art.draw_art(self.screen, "design", p["shapes"], r, ground=False)
+            ty = r.bottom + 8
+            mats = ", ".join(f"{v} {k}" for k, v in p["materials"].items())
+            for ln in self.wrap(f"{p['name']}: {pitches.EFFECTS[p['effect']][0]}. In the {p['place']}. "
+                                f"Made of {mats}." + (f" Wishes it could: {p['wish']}" if p.get("wish") else ""),
+                                self.small, 132)[:9]:
+                self.screen.blit(self.small.render(ln, True, (110, 90, 70)), (r.x - 2, ty))
+                ty += self.small.get_height() + 1
+            if p["status"] == "posted":
+                bx = x0 + 18
+                for key, label, col in (("approve", "Yes, build it", (90, 150, 90)), ("later", "Not now", (150, 130, 90)),
+                                        ("no", "No", (160, 90, 80))):
+                    br = pygame.Rect(bx, y0 + h - 64, 130, 34)
+                    pygame.draw.rect(self.screen, col, br, border_radius=6)
+                    t = self.font.render(label, True, (250, 245, 235))
+                    self.screen.blit(t, (br.centerx - t.get_width() // 2, br.centery - t.get_height() // 2))
+                    self.buttons[f"pitch:{key}"] = br
+                    bx += 142
+            else:
+                said = {"approved": "You said yes.", "declined": "You said no.", "lapsed": "It let this one go."}
+                self.screen.blit(self.font.render(said.get(p["status"], ""), True, (110, 90, 70)), (x0 + 18, y0 + h - 56))
+        hint = self.small.render("tap elsewhere to fold it up", True, (130, 110, 90))
         self.screen.blit(hint, (x0 + w - 16 - hint.get_width(), y0 + h - 22))
 
     def _art(self, life):

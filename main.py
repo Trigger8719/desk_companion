@@ -13,8 +13,9 @@
 
 Controls: tap the creature to pat it, tap the mailbox (or Gift) to leave a present or
 grant one of its requests, drag things it has built or made to move them, Chat / Enter
-to talk, Info / Tab for its inner life (tap again for its things, its discoveries, then its works), Esc to
-close, Ctrl+Q to quit. A white envelope on the mailbox is a letter from it: tap the mailbox to read it.
+to talk, Info / Tab for its inner life (tap again for its things, its discoveries, its works, then its views), Esc to
+close, Ctrl+Q to quit. A white envelope on the mailbox is a letter from it: tap the mailbox to read it (a design it
+ wants to build comes with Yes / Not now / No).
 """
 
 import argparse
@@ -152,7 +153,7 @@ def main():
                     view.typing = ""
                     view.panel = 0
                 elif ev.key in (pygame.K_TAB, pygame.K_i):
-                    view.panel = (view.panel + 1) % 5
+                    view.panel = (view.panel + 1) % 6
                 elif ev.key == pygame.K_ESCAPE:
                     view.panel = 0
                     view.gift_menu = False
@@ -168,6 +169,9 @@ def main():
                 b = view.buttons
                 hit = lambda k: b.get(k) and b[k].collidepoint(pos)
                 if view.letter:
+                    for ans in ("approve", "later", "no"):
+                        if hit(f"pitch:{ans}"):
+                            life.answer_pitch(view.letter["pitch"], ans)
                     life.read_letter(view.letter)
                     view.letter = None
                 elif view.gift_menu:
@@ -186,13 +190,16 @@ def main():
                 elif hit("info"):
                     view.panel = 0 if view.panel else 1
                 elif view.panel:
-                    view.panel = (view.panel + 1) % 5
+                    view.panel = (view.panel + 1) % 6
                 elif view.creature_hit(life, pos):
                     life.pat()
                 elif view.mailbox_hit(pos):
-                    unread = [l for l in life.world.d.get("outbox", []) if not l["read"]]
+                    import pitches
+                    box = life.world.d.get("outbox", [])
+                    p = pitches.open_pitch(life.mind)
+                    unread = [l for l in box if not l["read"]] + [l for l in box if p and l.get("pitch") == p["id"]]
                     if unread:
-                        view.letter = unread[0]           # a letter from it first; tap again to leave a gift
+                        view.letter = unread[0]           # letters first (and a pitch waiting for an answer); then gifts
                     else:
                         view.gift_menu = True
                 elif view.thing_at(life, pos):

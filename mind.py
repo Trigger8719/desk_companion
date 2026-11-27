@@ -72,7 +72,7 @@ QUIRKS = {
     "hoarder":          ("collects every little thing",        {"forage": 1.9}),
     "artist":           ("always making something",            {"art": 1.9}),
     "homebody":         ("happiest at home",                   {"home": 1.8, "explore": 0.6}),
-    "pond_philosopher": ("sits by the pond thinking big thoughts", {"pond": 2.2}),
+    "pond_philosopher": ("sits by the pond thinking big thoughts", {"pond": 2.2, "ponder": 1.8}),
     "chatterbox":       ("talks to Aaron a lot",               {"say": 2.0}),
     "recluse":          ("keeps to itself",                    {"say": 0.4, "home": 1.3}),
     "gourmand":         ("loves eating what it grows",         {"eat": 2.2}),
@@ -89,7 +89,7 @@ QUIRKS = {
     "chef":             ("always cooking something",           {"cook": 2.2, "eat": 1.2}),
     "prospector":       ("can't stop digging for treasure",    {"mine": 2.2, "clear": 1.5}),
     "smith":            ("loves the heat of the forge",        {"smith": 2.2}),
-    "stargazer":        ("always looking up",                  {"stargaze": 2.2, "read": 1.2}),
+    "stargazer":        ("always looking up",                  {"stargaze": 2.2, "read": 1.2, "ponder": 1.3}),
     "scribbler":        ("always writing something",           {"write": 2.0}),
     "scholar":          ("can't leave a question alone",       {"inquire": 2.0, "read": 1.2}),
 }
@@ -183,7 +183,8 @@ TEMPER_AFFINITY = {"read": ("curiosity", False), "forage": ("curiosity", False),
                    "fish": ("curiosity", True), "cook": ("grumpiness", True),
                    "mine": ("silliness", True), "clear": ("silliness", True), "smith": ("silliness", True),
                    "stargaze": ("curiosity", False), "ride": ("silliness", False), "play": ("silliness", False),
-                   "inquire": ("curiosity", False), "write": ("silliness", False)}
+                   "inquire": ("curiosity", False), "write": ("silliness", False),
+                   "ponder": ("silliness", True)}
 MAX_QUIRKS = 4
 
 

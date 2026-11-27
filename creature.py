@@ -16,7 +16,9 @@ import areas
 import art
 import discovery
 import peddler
+import pitches
 import potions
+import views
 import works
 from mind import LOUNGING
 from world import (BED, CATCHES, CROPS, DOOR, FOOD, GATHERABLE, INSIDE, RAW_FOOD, SPOTS, UNUSUAL, UNUSUAL_CHANCE,
@@ -83,6 +85,7 @@ class Creature:
         self.wants_read = None      # book id, set when it sits down with a book
         self.wants_note = False     # set when it fishes up a message in a bottle (life writes the note)
         self.wants_work = None      # a work's id, set when it sits down to a session on it (life.py, works.py)
+        self.wants_ponder = None    # {view, topic} or {pitch}: it sat down to think, or to design something (views.py, pitches.py)
         self.reads_left = 0         # set by life.py (daily research budget)
         self.reading = None         # title of the book in its hands
         self.carrying = None        # something it's moving
@@ -405,6 +408,13 @@ class Creature:
                     going = any(wk["key"] == key for wk in works.active(mind))   # a second piece of a kind waits its turn
                     add(key, (0.6 if going else 1.0) * works.APPEAL[key] * even(key),
                         lambda idea=idea: self._plan_work(None, idea), key)
+            # thinking properly about what it believes (views.py), or designing something of its own (pitches.py)
+            day = w.d.get("day") or ""
+            if pitches.due(mind, w, day):
+                add("ponder", 1.6 * even("ponder"), lambda: self._plan_ponder(design=True), "ponder")
+            elif views.due(mind, day):
+                new = sum(len(v["evidence"]) for v in views.views(mind))
+                add("ponder", (1.4 + 0.2 * min(4, new)) * even("ponder"), self._plan_ponder, "ponder")
 
         # --- art supplies it can make itself (the art tree), and clay when the art box is empty ---
         if any(i["kind"] in art.KINDS for i in works.ideas(mind)) or any(wk["key"] == "art" for wk in works.active(mind)):
@@ -979,6 +989,31 @@ class Creature:
                 Step("do", secs=1, pose=pose, fn=start, label=label),
                 Step("do", secs=secs, pose=pose, fn=done, label=label)]
 
+    def _plan_ponder(self, design=False):
+        """Sitting somewhere quiet to think one of its views through (views.py), or at its desk
+        designing something to build (pitches.py). Life does the thinking when it sits down."""
+        w = self.world
+        wet = w.weather in ("rain", "snow")
+        if design:
+            spot, where, secs, pose = INSIDE["desk"], "its desk", random.uniform(240, 420), "work"
+            want, label = {"pitch": True}, "designing something to build"
+        else:
+            v, topic = views.pick(self.mind)
+            want, label = {"view": v["id"] if v else None, "topic": topic}, f"thinking about {topic[:28]}"
+            sits = [("the bench", SPOTS["bench"]), ("the pond", SPOTS["pond"])] + \
+                [(n, p) for a_, ps in areas.SIT_SPOTS.items() if w.is_open(a_) for n, p in ps.items()]
+            where, spot = ("its window", INSIDE["rug"]) if wet else random.choice(sits)
+            secs, pose = random.uniform(150, 330), "sit"
+
+        def start():
+            self.wants_ponder = want
+
+        def done():
+            self.mind.enjoy(curiosity=0.02, energy=-0.02)
+        return [Step("goto", spot, label=f"off to {where} to think" if not design else "off to its desk"),
+                Step("do", secs=1, pose=pose, fn=start, label=label),
+                Step("do", secs=secs, pose=pose, fn=done, label=label)]
+
     def _plan_supply(self, recipe):
         """Making art things itself, from what it has found out how to make (the art tree)."""
         w = self.world
@@ -1505,10 +1540,10 @@ FOCUS_MAP = {
     "farm": ("water", "harvest", "plant", "till", "farm"),
     "explore": ("explore", "forage", "mine", "clear"),
     "create": ("art", "decorate", "write"),
-    "rest": ("rest", "pond", "home", "eat"),
+    "rest": ("rest", "pond", "home", "eat", "ponder"),
     "home": ("home", "decorate", "read", "stash"),
     "build": ("build", "gather", "plan", "tinker", "smith"),
-    "read": ("read", "stargaze", "inquire"),
+    "read": ("read", "stargaze", "inquire", "ponder"),
     "play": ("dance", "explore", "drink", "ride", "play"),
     "fish": ("fish",),
     "cook": ("cook", "eat"),

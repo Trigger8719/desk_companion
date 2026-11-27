@@ -52,19 +52,24 @@ _cache = {"mtime": None, "recipes": [], "errors": []}
 
 
 def recipes():
-    """All valid recipes (re-read when recipes.json changes)."""
+    """All valid recipes (re-read when recipes.json changes), and the ones it designed itself
+    that Aaron approved (pitches.py: data/own_recipes.json)."""
+    import pitches
+    own = pitches.own_file()
     try:
-        mtime = RECIPE_FILE.stat().st_mtime
+        mtime = (RECIPE_FILE.stat().st_mtime, own.stat().st_mtime if own.exists() else 0, str(own))
     except OSError:
         return []
     if mtime != _cache["mtime"]:
         _cache["mtime"] = mtime
+        errors = []
         try:
             raw = json.loads(RECIPE_FILE.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
-            _cache["errors"] = [f"recipes.json: {e}"]
+            errors = [f"recipes.json: {e}"]
             raw = []
-        good, errors = [], []
+        raw = (raw if isinstance(raw, list) else []) + pitches.own_recipes()
+        good = []
         for r in raw if isinstance(raw, list) else []:
             if not isinstance(r, dict) or not r.get("name") or not isinstance(r.get("materials"), dict):
                 errors.append(f"skipped a recipe without name/materials: {str(r)[:60]}")

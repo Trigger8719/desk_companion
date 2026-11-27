@@ -18,7 +18,9 @@ import art
 import crafting
 import discovery
 import feed
+import pitches
 import sleep
+import views
 import works
 from brain import BrainError, OfflineBrain, OutOfBudget
 from creature import Creature
@@ -100,11 +102,17 @@ CHAT = """{persona}
 {self}
 
 Aaron is talking to you.{note} Reply in character, 1-3 sentences.
+You have your own mind. Answer from your personality, your manner, your likes and your views,
+not to please him: if he says something you don't agree with, say so (in your own manner) and
+why. He can win you round with a good reason or something new, not just by insisting.
 Respond with ONLY a JSON object:
   "reply": what you say
   "mood_shift": how this made you feel, e.g. {{"happiness": 0.1}}
   "opinion": {{"thing": ..., "feeling": "like" or "dislike", "strength": 0-1}} or null
   "memory": anything worth remembering from this (facts about Aaron, feelings), or null
+  "view": {{"topic": 1-3 words, "stance": your view, one sentence, "moved": "formed", "firmer",
+           "not at all", "a little" or "changed"}} if this was about something you have (or now
+           have) a view on, or null
   "focus": if this changes what you want to do next ("farm", "explore", "create", "rest", "home", "play", "read", "build") or null"""
 
 RESEARCH = """{persona}
@@ -125,6 +133,7 @@ Respond with ONLY a JSON object:
   "say": something you'd blurt to Aaron about it, or ""
   "question": something it made you wonder, or null
   "opinion": {{"thing": a topic or idea from it, "feeling": "like" or "dislike", "strength": 0-1}} or null
+  "view": {{"topic": 1-3 words, "stance": what it's made you think, one sentence}} or null
   "mood_shift": e.g. {{"curiosity": 0.05}}"""
 
 FOCUSES = ("farm", "explore", "create", "rest", "home", "play", "read", "build", "fish", "cook")
@@ -251,6 +260,7 @@ class Life:
             self._lapse_requests(today)
         s["last_awake_day"] = today.isoformat()
         works.tidy(self.mind, today.isoformat())
+        pitches.lapse(self.mind, today.isoformat())
         self.mind.s["mood"]["energy"] = max(self.mind.mood["energy"], 0.85)
         for n in news:
             self.mind.event(n)
@@ -360,6 +370,9 @@ class Life:
             if self.body.wants_work:
                 wid, self.body.wants_work = self.body.wants_work, None
                 self._work(wid)
+            if self.body.wants_ponder:
+                want, self.body.wants_ponder = self.body.wants_ponder, None
+                self._pitch() if want.get("pitch") else self._ponder(want)
         self.body.reads_left = self.mind.reads_per_day() - self.daily()["reads"]
         if awake and not self.body.asleep_for_night and self.mind.s["name"]:
             self._ask_for_project_parts()
@@ -385,7 +398,7 @@ class Life:
     def daily(self):
         return self.mind.daily(self.world.d.get("day") or self.today())
 
-    def _self(self, compact=False):
+    def _self(self, compact=False, about="", n_views=3):
         world = self.world.describe(self.clock) + " " + self.library.describe()
         reads = sorted(self.mind.s["reading"].values(), key=lambda r: r.get("last", 0))[-3:]
         if reads:
@@ -396,6 +409,9 @@ class Life:
         craft = crafting.describe(self.world, self.mind)
         if craft:
             world += "\n" + craft
+        held = views.line(self.mind, about, n_views)
+        if held:
+            world += "\n" + held
         reqs = self.mind.open_requests()
         if reqs:
             world += "\nYou've asked Aaron for: " + ", ".join(f"{r['qty']} {r['item']}" for r in reqs) + "."
@@ -498,6 +514,9 @@ class Life:
             rec.update(title=book.title, times=rec.get("times", 0) + 1, last=time.time(), tags=book.tags)
             if takeaway:
                 rec["takeaway"] = takeaway
+                views.notice(self.mind, takeaway, f"reading '{book.title}'")
+            views.from_answer(self.mind, d, f"reading '{book.title}'", book.tags[0] if book.tags else book.title,
+                              self.today())
             want = (self.mind.s.get("want_to_read") or "").lower()
             if want and any(want in t or t in want for t in book.tags + [book.title.lower()]):
                 self.mind.s["want_to_read"] = None
@@ -602,7 +621,7 @@ class Life:
         m.nudge(happiness=0.03)
         m.add_chat("user", text)
         m.event(f"Aaron said: {text[:100]}")
-        prompt = CHAT.format(persona=PERSONA, self=self._self(), note=note)
+        prompt = CHAT.format(persona=PERSONA, self=self._self(about=text, n_views=4), note=note)
         history = list(m.s["chat"])
 
         def work(brain):
@@ -611,6 +630,7 @@ class Life:
         def apply(d):
             reply = str(d.get("reply") or "...").strip()
             self.mind.apply(d)
+            views.from_chat(self.mind, d, text, self.today())
             self.mind.add_chat("assistant", reply)
             self.mind.event(f"I told Aaron: {reply[:100]}")
             if d.get("focus") in FOCUSES:
@@ -805,6 +825,75 @@ class Life:
             except Exception as e:
                 self.results.put((job, None, e))
         threading.Thread(target=run, daemon=True).start()
+
+    # ---------- views and pitches (views.py, pitches.py) ----------
+    def _deep_call(self, name, prompt, max_tokens, apply_r):
+        """A deep call out of works' share (life._works_may_call). False if there's no room now."""
+        est = len(prompt) // 3 + max_tokens // 2
+        if name in self.busy or not self._works_may_call("deep", est):
+            return False
+        self.last_work_call["deep"] = time.time()
+        tokens = self.daily().setdefault("work_tokens", {})
+        tokens["deep"] = tokens.get("deep", 0) + est
+
+        def work(brain):
+            return brain.think("deep", prompt, [{"role": "user", "content": "Take your time."}], wait=False,
+                               max_tokens=max_tokens, spare=True)
+
+        def apply(r):
+            tokens["deep"] = tokens.get("deep", 0) - est + int(r.get("_tokens") or est)
+            apply_r(r)
+
+        def fail(e):
+            tokens["deep"] = max(0, tokens.get("deep", 0) - est)
+            if not isinstance(e, (OutOfBudget, BrainError)):
+                self.notice(f"brain hiccup: {e}")
+        return self.submit(Job(name, work, apply, fail))
+
+    def _ponder(self, want):
+        m, day = self.mind, self.today()
+        if not views.due(m, day):
+            return
+        v = views.get(m, want.get("view")) if want.get("view") else None
+        topic = v["topic"] if v else want.get("topic") or "being small"
+        prompt = views.prompt(m, v, topic, PERSONA, self._self(compact=True, about=topic, n_views=0))
+
+        def apply(r):
+            said = views.apply(m, v, topic, r, self.today())
+            if said:
+                self.body.say(said, "say" if r.get("say") else "think")
+        if self._deep_call("ponder", prompt, 700, apply):
+            m.s["last_ponder"] = time.time()
+
+    def _pitch(self):
+        m, day = self.mind, self.today()
+        if not pitches.due(m, self.world, day):
+            return
+        prompt = pitches.prompt(m, self.world, PERSONA, self._self(compact=True))
+
+        def apply(r):
+            p, letter = pitches.apply(m, self.world, r, self.today())
+            if not p:
+                return
+            self.world.d.setdefault("outbox", []).append(letter)
+            del self.world.d["outbox"][:-8]
+            self.body.say(random.choice([f"I've designed a {p['name']}! I'll ask Aaron.", "A design! A real one!",
+                                         f"A {p['name']}. Nobody's ever built one. I'll write to Aaron."]), "say")
+            self.body.emote_("!")
+        if not self._deep_call("pitch", prompt, 1600, apply):
+            return
+        m.s["daily"]["pitch_tried"] = True
+
+    def answer_pitch(self, pid, ans):
+        """Aaron's answer to a pitch letter: "approve", "later" or "no"."""
+        p = pitches.get(self.mind, pid)
+        if not p:
+            return
+        self.mind.s["last_interaction"] = time.time()
+        said = pitches.answer(self.mind, p, ans, self.today())
+        if said:
+            self.body.say(said, "say")
+            self.body.emote_("♪" if ans == "approve" else "?" if ans == "later" else "…")
 
     def read_letter(self, letter):
         """Aaron opened a letter it posted."""

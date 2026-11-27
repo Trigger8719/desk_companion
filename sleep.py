@@ -162,7 +162,8 @@ def nightly_job(mind, day_iso):
                           for k, v in sorted(minutes.items(), key=lambda kv: -kv[1])) or "nothing much"
     interests = ", ".join(f"{k} {v:.2f}" for k, v in sorted(s["interests"].items(), key=lambda kv: -kv[1])) or "none yet"
     form = identity.form(s)
-    prompt = NIGHTLY.format(self=mind.describe(include_today=0), today=today[-5000:], chat=chat[-2000:],
+    import views
+    prompt = NIGHTLY.format(self=mind.describe(views.line(mind, n=3), include_today=0), today=today[-5000:], chat=chat[-2000:],
                             core=core, keys=", ".join(k for k in MOOD_KEYS if k != "energy"),
                             stats=stats_txt, interests=interests, form=form["description"],
                             notes=identity.week_notes(form), sheet=mind.sheet_for_editing())
@@ -218,7 +219,8 @@ def dream_job(mind, day_iso):
     s = mind.s
     diaries = "\n".join(f"{d['day']}: {d['text']}" for d in s["diary"][-5:]) or "(no diary yet)"
     core = "\n".join(f"- {m['text']}" for m in s["core_memories"]) or "(none yet)"
-    me = mind.describe(include_today=0)
+    import views
+    me = mind.describe(views.line(mind, n=5), include_today=0)
     keys = ", ".join(k for k in MOOD_KEYS if k != "energy")
     menu = "; ".join(f"{q} ({desc})" for q, (desc, _) in QUIRKS.items() if q not in s["quirks"])
     form = identity.form(s)

@@ -34,7 +34,7 @@ keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
 one of its requests or leave a surprise (a white envelope on the mailbox means it has posted
 you a letter: the first tap opens that) · drag anything it has built or made to move it ·
 **Chat** or Enter to talk · **Info** or Tab for its inner life, tap again for its skills,
-interests and belongings, its discoveries, then its works · Ctrl+Q quits.
+interests and belongings, its discoveries, its works, then its views · Ctrl+Q quits.
 
 ## Its day
 
@@ -274,6 +274,47 @@ It can also learn to make some itself, in the **art tree** (on the discoveries p
 charcoal sticks (charcoal and a twig), a reed brush, berry ink (purple, with the brush) and earth
 paint (brown, from clay).
 
+## Views: what it thinks
+
+Likes and dislikes are feelings: they come and go. A **view** is a thought (`views.py`): a
+position on something ("the moon is lonely on purpose"), with its reason, how sure it is, what
+would change its mind, and a history of what it used to think. It holds up to 12.
+
+Views come out of its own life: an inquiry's write-up, an essay or story it finished, a book it
+read, a chat with you. Something new on a subject it already has a view about becomes evidence,
+waiting to be thought over.
+
+**Pondering.** A few times a day (at most 6, 40 minutes apart) it sits somewhere quiet (the
+bench, the pond, the woods, or by the window when it rains) and thinks one view through: the
+one with most new evidence, or the one it's least sure of, or, before it has any, something
+that's been on its mind. One deep call weighs it up, and it holds firm, grows surer, softens,
+changes its mind, or decides it doesn't really know. Its temperament colours how much: a grumpy
+creature digs in (and sometimes refuses to admit it's been shaken), a curious one is readily
+moved. A changed mind is a moment it reflects on, and often an idea: an essay to argue it, a
+letter, a question to look into. Pondering counts as being busy, not lounging.
+
+**What views do.** The ones closest to the subject go into its prompts, so its thoughts, works
+and nightly diary come from what it believes. **When you chat, it answers from its
+personality and views, and can disagree with you**: a good reason or something new can win it
+round, insisting can't. The **Views** page (the fifth Info page) lists them with how sure it is;
+`creations/views.md` is its commonplace book.
+
+## Its own designs
+
+Now and then it wants something none of its recipes give it: a need that keeps nagging, a view
+it holds strongly, a passion. Then it sits at its desk and **designs something to build**
+(`pitches.py`, one deep call): a name, what it's for, materials, where it goes, how long it'll
+take, and a sketch. What it does once built is one of the game's existing effects (a seat,
+something lovely to look at, a bird feeder, a lantern, more storage, a scarecrow); if it wishes
+for more, the pitch says so, for you to code if you like.
+
+The design comes as a **letter in the mailbox**, sketch and all, with three buttons: **Yes,
+build it** (it becomes a recipe of its own in `data/own_recipes.json`, beside your
+`recipes.json`, and it builds it the usual way, drawn from its sketch), **Not now** (it waits a
+week, then lets it go), or **No** (it takes that as its temperament makes it, and won't pitch the
+same thing again). One pitch at a time, at most one every 6 days, from its fourth day on.
+Pitches are saved in `creations/pitches/` too.
+
 ## Belongings, building and requests
 
 - **Pockets** hold 6 kinds of thing, 10 of each (a basket adds more). When they're full it
@@ -363,7 +404,7 @@ Your three models get a job each (`--models` shows the mapping):
 |---|---|---|
 | quick | routine thoughts during the day | gpt-oss-20b |
 | voice | chatting, naming, making things, writing works | qwen3.8-27b |
-| deep | nightly sleep, weekend dreams, inquiry write-ups | gpt-oss-120b |
+| deep | nightly sleep, weekend dreams, inquiry write-ups, pondering, designs | gpt-oss-120b |
 
 Each model's requests and tokens (per minute and per day) are tracked in
 `data/budget.json` and checked *before* every call. Routine thinking is spaced out so the
@@ -406,6 +447,8 @@ fake replies the same way.
 | `potions.py` | what its brews do |
 | `works.py` | long works: writing, letters, lines of inquiry, art; ideas; drive against lounging |
 | `art.py` | drawings, paintings, sculptures: supplies, subjects, shapes, drawing them |
+| `views.py` | its views, pondering them, and what it brings to chat |
+| `pitches.py` | things it designs itself and asks you to approve |
 | `render.py` | all drawing (art generated in code; swap in a tileset later) |
 | `brain.py` | Groq client, model roles, budget tracking |
 | `config.py` | settings, key lookup |
@@ -435,7 +478,7 @@ one back, quit and move its archived folders back.
 
 ```bash
 python3 main.py --simulate 7               # a week, from a new hatchling
-python3 main.py --simulate 7 --you requests   # ...with you dropping in most of what it asks for, most days
+python3 main.py --simulate 7 --you requests   # ...with you dropping in most of what it asks for, most days, and answering its pitches
 python3 main.py --simulate 7 --you attentive  # ...or patting it, chatting and granting everything
 python3 main.py --simulate 3 --sim-from-save   # a copy of your current creature
 python3 main.py --simulate 28 --compare    # three month-long lives, checked against the balance targets
@@ -446,7 +489,7 @@ a pretend clock, with no window and no API calls, at about 15 seconds per workda
 each night it prints what it did most, how much of the day it lounged, its works, skill
 levels, quirks, interests, builds, requests, creations, mood and temperament (its baseline
 personality). At the end: where its time went over the whole run (lounging by week), what it
-finished, the tokens a real day would have used per model (estimated from the prompts; daily
+finished, its views and pitches, the tokens a real day would have used per model (estimated from the prompts; daily
 average, most, and the busiest minute of the working day), how its temperament moved, and any
 errors.
 
