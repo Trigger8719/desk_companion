@@ -135,9 +135,9 @@ ARCHETYPES = {
 }
 
 # --- nature and nurture (see the top of this file) ---
-CREEP = 0.00006              # per minute: how fast temperament follows its mood (about 3% of the gap a day)
+CREEP = 0.00003              # per minute: how fast temperament follows its mood (about 1.5% of the gap a day)
 CORE_PULL = 0.05             # per night: share of the way back towards its core
-CORE_SETTLE = 0.15           # per weekend: share of the way the core moves towards its temperament
+CORE_SETTLE = 0.08           # per weekend: share of the way the core moves towards its temperament
 WEEKLY_NUDGE_CAP = 0.3       # the AI's nudges (nightly and reflections) can move a trait this much a week
 
 # --- its character sheet, written and kept by the AI (see the top of this file) ---
@@ -150,6 +150,7 @@ SHEET_FIELDS = {             # field: (what it is, list or not)
     "about_aaron": ("what you make of Aaron", False),
     "lately": ("how you've changed as a character lately, in a line of your own words", False),
 }
+CATCHPHRASE_REST = 45 * 60   # seconds a catchphrase stays out of its prompts after it says one
 NOTABLE = {"discovered", "gift", "request", "built", "catch", "bottle", "potion", "skill", "setback",
            "changed mind", "grew", "place"}   # event kinds worth reflecting on
 
@@ -663,6 +664,11 @@ class Mind:
         sh = self.s.get("sheet") or {}
         if not sh:
             return ""
+        # Models overuse catchphrases if they're always in view: after it has said one, they're
+        # left out for a while, and the quick thoughts only see one some of the time.
+        if sh.get("catchphrases") and (time.time() - self.s.get("catch_said", 0) < CATCHPHRASE_REST
+                                       or (compact and random.random() > 0.35)):
+            sh = {k: v for k, v in sh.items() if k != "catchphrases"}
         if compact:
             bits = [f"voice: {sh['voice']}" if sh.get("voice") else "",
                     f"now and then (not every time) says \"{random.choice(sh['catchphrases'])}\""
@@ -677,6 +683,12 @@ class Mind:
                                                               if is_list else v))
         return ("Your character (your own words; use catchphrases now and then, not in everything you say):\n"
                 + "\n".join(lines))
+
+    def heard(self, text):
+        """It said something: note it if that was one of its catchphrases (see sheet_text)."""
+        low = (text or "").lower()
+        if any(c.lower().strip(" .!?") in low for c in (self.s.get("sheet") or {}).get("catchphrases", []) if len(c) > 3):
+            self.s["catch_said"] = time.time()
 
     def sheet_for_editing(self):
         sh = self.s.get("sheet") or {}

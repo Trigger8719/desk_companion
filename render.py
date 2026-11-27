@@ -1355,13 +1355,14 @@ class Renderer:
         s.blit(surf, (20, 20))
         known = set(mind.s.get("recipes_known", []))
         ready = {r["name"] for r in crafting.discoverable(mind, life.world)}
-        columns = ((34, ["building", "fishing", "mining"]), (420, ["gathering", "alchemy", "cooking", "smithing"]))
+        columns = ((30, ["building", "fishing", "mining"]), (282, ["gathering", "alchemy"]),
+                   (534, ["cooking", "smithing"]))
         for x, trees in columns:
           y = 30
           for tree in trees:
             rs = [r for r in crafting.recipes() if r["tree"] == tree]
             got = sum(r["name"] in known for r in rs)
-            head = f"{tree.title()}  (level {crafting.tree_level(mind, tree)}, {got} of {len(rs)} found)"
+            head = f"{tree.title()} (lv {crafting.tree_level(mind, tree)}, {got}/{len(rs)})"
             s.blit(self.font.render(head, True, (255, 220, 150)), (x, y))
             y += self.font.get_height() + 1
             for r in sorted(rs, key=lambda r: (r["level"], r["name"])):
@@ -1378,7 +1379,7 @@ class Renderer:
                     else:
                         why = "comes after the " + ", ".join(a for a in r["after"] if a not in known)
                     text, col = f"???  ({why})", (150, 140, 160)
-                for l in self.wrap(text, self.small, 350)[:1]:
+                for l in self.wrap(text, self.small, 240)[:1]:
                     s.blit(self.small.render(l, True, col), (x + 8, y))
                     y += self.small.get_height()
             y += 8

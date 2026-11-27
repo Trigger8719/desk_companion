@@ -86,6 +86,7 @@ class Creature:
             text = " ".join(reversed(text.split()))    # muddled: talks backwards
         secs = secs or max(5, min(14, len(text) / 9))
         self.bubble = (text, kind, time.time() + secs)
+        self.mind.heard(text)
 
     def emote_(self, sym, secs=2.5):
         self.emote = (sym, time.time() + secs)

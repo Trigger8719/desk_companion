@@ -372,10 +372,9 @@ BECOME_RATE = 0.03           # the code's own drift; the AI does most of the ste
 # What a typical creature's pastime time looks like (measured with --simulate): only doing
 # something MORE than this changes who it is, so what every creature does doesn't push them
 # all the same way. Re-measure when activities are added.
-TYPICAL_PASTIMES = {"read": 0.45, "forage": 0.22, "create": 0.18, "dance": 0.08, "gather": 0.02,
-                    "build": 0.02, "farm": 0.01, "tinker": 0.01, "brew": 0.01,
-                    "fish": 0.04, "cook": 0.02, "mine": 0.03, "smith": 0.02, "stargaze": 0.02, "ride": 0.01,
-                    "play": 0.02}                       # (newer ones: guesses until re-measured)
+TYPICAL_PASTIMES = {"read": 0.07, "forage": 0.28, "create": 0.05, "dance": 0.14, "gather": 0.01, "build": 0.01,
+                    "farm": 0.01, "tinker": 0.045, "brew": 0.02, "fish": 0.15, "cook": 0.07, "mine": 0.025,
+                    "smith": 0.01, "stargaze": 0.01, "ride": 0.01, "play": 0.14}   # measured with --diversity, 8 x 5 weeks
 ADJECTIVE = {"curiosity": "curious", "silliness": "silly", "happiness": "happy", "grumpiness": "grumpy"}
 
 
@@ -483,7 +482,7 @@ def _habit_quirks(mind, day_iso, stats):
     filler like wandering fills most of every creature's day. They're ranked by how much more
     of its pastime time each took than for a typical creature (TYPICAL_PASTIMES), so reading,
     which every creature does plenty of, only counts when it reads more than most. One of its
-    top two of those (3+ minutes, 1.2x typical or more) on 3 of the last 5 days earns the
+    top two of those (3+ minutes, 1.5x typical or more) on 3 of the last 5 days earns the
     matching quirk; a habit quirk fades when its activity has been no more than typical
     (under 0.9x) on 4 of the last 5 days. Tinkering doesn't count towards building: every young creature has
     things to work out."""
@@ -504,7 +503,7 @@ def _habit_quirks(mind, day_iso, stats):
         total = sum(grouped.values()) or 1
         ratio = {k: (v / total) / max(0.03, typical.get(k, 0.02)) for k, v in grouped.items()}
         ratios.append(ratio)
-        acts = sorted(((ratio[k], k) for k, v in grouped.items() if v >= 3 and ratio[k] >= 1.2), reverse=True)[:2]
+        acts = sorted(((ratio[k], k) for k, v in grouped.items() if v >= 3 and ratio[k] >= 1.5), reverse=True)[:2]
         tops.append({k for _, k in acts})
     totals = {}
     for h in recent:
