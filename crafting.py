@@ -39,12 +39,13 @@ from world import CROPS, FOOD, GATHERABLE, RAW_FOOD, UNUSUAL
 RECIPE_FILE = config.BASE_DIR / "recipes.json"
 EFFECTS = {"storage", "pockets", "watering_can", "sprinkler", "scarecrow", "compost", "bird_feeder",
            "lantern", "seat", "beauty", "axe", "pickaxe", "spade", "flask", "mortar", "potion",
-           "rod", "net", "campfire", "stew_pot", "dish", "lamp", "fixture", "smelt", "rod2"}
-PLACES = {"house", "garden", "farm", "pond", "tool", "brew", "dish", "fixture", "smelt"}
+           "rod", "net", "campfire", "stew_pot", "dish", "lamp", "fixture", "smelt", "rod2", "supply", "brush"}
+PLACES = {"house", "garden", "farm", "pond", "tool", "brew", "dish", "fixture", "smelt", "supply"}
 TREES = {"building": "building", "gathering": "foraging", "alchemy": "alchemy", "farming": "farming",
          "art": "art", "fishing": "fishing", "cooking": "cooking", "mining": "mining",
          "smithing": "smithing"}              # tree -> the skill whose level opens it
-MADE = ("brew", "dish", "smelt")              # places for things made and kept, not built
+MADE = ("brew", "dish", "smelt", "supply")    # places for things made and kept, not built
+# "supply": art things it makes for its art box (item, amount): see art.py and creature._plan_supply
 JUNK = {"red leaf", "feather", "dandelion", "snail shell", "lost button", "icicle", "holly sprig"}
 
 _cache = {"mtime": None, "recipes": [], "errors": []}
@@ -103,7 +104,7 @@ def known(mind, brews=False):
     """Recipes it has discovered: things to build, or with brews=True its potions, or with
     brews="dish" its dishes."""
     have = set(mind.s.get("recipes_known", []))
-    want = {False: None, True: "brew", "dish": "dish", "smelt": "smelt"}[brews]
+    want = {False: None, True: "brew", "dish": "dish", "smelt": "smelt", "supply": "supply"}[brews]
     return [r for r in recipes() if r["name"] in have
             and (r["place"] == want if want else r["place"] not in MADE)]
 
@@ -165,6 +166,8 @@ def needs(world, mind):
     out["fun"] = 0.4 + 0.5 * m["silliness"]
     out["fishing"] = min(1.0, 0.3 + today.get("pond", 0) / 6 + 0.4 * mind.interest("fishing")
                          + 0.2 * max(0.0, mind.likes("pond")))
+    import art
+    out["art supplies"] = min(1.0, 0.15 + 0.5 * art.low(world) + 0.5 * mind.interest("art"))
     out["beauty"] = min(1.0, 0.15 + 0.25 * mind.level("art") + 0.4 * mind.interest("art")) * \
         (0.5 + m["happiness"] * 0.5)
     return out

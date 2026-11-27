@@ -1,7 +1,7 @@
 # desk_companion
 
 A small AI creature living on a little Stardew-style farm on your desk. It names itself,
-farms, forages, makes poems and doodles, forms opinions, gets grumpy when ignored, and
+farms, forages, writes stories and letters, draws and paints, forms opinions, gets grumpy when ignored, and
 grows into its own personality: a little each night, and a lot over each weekend's dream.
 
 Designed for a Raspberry Pi with the 7" (800×480) touchscreen, running 9–5 on weekdays.
@@ -225,10 +225,10 @@ Each creature now has a balance it likes between being busy and lazing (31-53% b
 alone, from its temperament: curious and cheerful creatures are busier, grumpy and sleepy ones
 less, and the homebody, napper and pond philosopher quirks lazier). Drive rises when the last
 hour or so has gone mostly on lounging and falls when it's been busy, and multiplies how
-attractive its works are. In four-week simulations it lounges about half its day (41-56%).
-Writing is its main craft (up to two pieces on the go, plus a letter); how much it inquires
-follows its curiosity, from a few percent of its day for an incurious writer to a sixth for
-a curious one.
+attractive its works are. In four-week simulations it lounges about half its day (41-59%):
+writing takes about a quarter (up to two pieces on the go, plus a letter), art 6-10% (see
+[Art](#art)), and inquiry follows its curiosity, from a few percent of its day for an incurious
+creature to a quarter for a curious one.
 
 **Tokens.** Works spend what the day's routine leaves over (`WORKS_TOKENS` in `config.py`):
 120k a day on voice (writing), 80k on deep (write-ups) and 40k on quick (notes), spread evenly
@@ -236,14 +236,41 @@ through the working day, with at most one works call per model every 90 seconds.
 the allowance is ahead of schedule are still work on screen: it mulls the piece over. The
 quick model's share is kept back from routine thoughts, which are paced to use the rest.
 
-## Making things
+## Art
 
-2 creations a day, or 3 when it's in a really good mood (`MAX_CREATIONS_PER_DAY`). Each is
-either **art** (poem, doodle, song, story, painting) or **research** (field notes, theory,
-experiment, study) built from what it has read and seen; research findings are remembered
-and feed later thinking. The size is earned: its word limit (25 to 220 words) and the
-tokens it's allowed come from its mood, its skill level and how interested it is.
-Creations are saved in `creations/` (research in `creations/research/`).
+Art is a kind of work too (`art.py`), made over several sessions:
+
+- **Drawings** at its desk, or out at the bench, the pond or a quiet spot in the woods.
+- **Paintings** at an easel it puts up in the garden. Its latest two hang on the house wall.
+- **Sculptures** on plinths in the garden (up to 6; a new one replaces the oldest).
+
+**It only makes art of its own life**: its passions and interests, books it has read and what it
+found out, what it's preoccupied with, its dreams, scenes from its own stories. Never random
+objects. One call plans the picture (its subject, what it's trying to capture, and a composition
+of simple shapes on a small canvas); the sessions after that put it down a few shapes at a time,
+on screen; a last call names it and says what it thinks of it. Each piece is saved as a picture
+and a note in `creations/art/`, and the Works page shows the latest one large.
+
+**Supplies run out.** Its art box (on the second Info page) holds paper, pencils, canvas and pots
+of paint, one colour each:
+
+| | uses up |
+|---|---|
+| drawing | a sheet of paper; a pencil lasts 5 drawings (grey), a lump of charcoal 2 (black) |
+| painting | a canvas; each pot of a colour lasts 2 paintings, and it can only paint in colours it has |
+| sculpture | 3 clay (it digs it at the pond) or 3 stone; never runs out, so it's its fallback |
+
+A new creature finds an old box of art things at home: 6 sheets of paper, a pencil, 2 canvases
+and red, yellow and blue paint. After that they come from you: when it's short it asks (once a
+day at most, counting towards its 2 requests), saying what it wanted them for ("I've no green
+left: a painting of the big oak"). A painting that needed a colour it hadn't got makes it wish
+for that one. Ignored, it makes do: drawings in charcoal from its cooking mishaps, sculpture in
+clay, or a painting idea becomes a drawing. "A surprise gift" may be art things too. Art things
+live in the art box, so they never fill up its pockets or chest.
+
+It can also learn to make some itself, in the **art tree** (on the discoveries page, the third Info page):
+charcoal sticks (charcoal and a twig), a reed brush, berry ink (purple, with the brush) and earth
+paint (brown, from clay).
 
 ## Belongings, building and requests
 
@@ -375,7 +402,8 @@ fake replies the same way.
 | `crafting.py` + `recipes.json` | recipes and their trees, needs, what it's missing |
 | `discovery.py` | how it works recipes out: tinkering, reading, finding, experimenting |
 | `potions.py` | what its brews do |
-| `works.py` | long works: writing, letters, lines of inquiry; ideas; drive against lounging |
+| `works.py` | long works: writing, letters, lines of inquiry, art; ideas; drive against lounging |
+| `art.py` | drawings, paintings, sculptures: supplies, subjects, shapes, drawing them |
 | `render.py` | all drawing (art generated in code; swap in a tileset later) |
 | `brain.py` | Groq client, model roles, budget tracking |
 | `config.py` | settings, key lookup |

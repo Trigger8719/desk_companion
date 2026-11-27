@@ -99,7 +99,6 @@ FEED_INTEREST_PER_DAY = 2                # picked from what it wants to read abo
 FEED_KEEP_DAYS = 21                      # fed books are taken off the shelf after this
 
 # --- Making, building, asking -----------------------------------------------
-MAX_CREATIONS_PER_DAY = 3                # art or research; only 2 unless it's in a really good mood
 MAX_REQUESTS_PER_DAY = 2                 # items it may ask Aaron for
 REQUEST_DAYS = 3                         # an ungranted request lapses after this many workdays
 MAX_BUILDS_PER_DAY = 2

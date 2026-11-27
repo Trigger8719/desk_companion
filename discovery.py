@@ -44,6 +44,7 @@ TREE_TAGS = {
     "cooking": {"food", "cooking", "bread", "preserving", "recipes", "baking"},
     "mining": {"mining", "minerals", "geology", "rocks", "stone", "caves", "fossils"},
     "smithing": {"smithing", "metal", "forge", "copper", "iron", "metalwork"},
+    "art": {"art", "painting", "drawing", "colour", "color", "pigment", "ink", "sculpture", "artists", "dye"},
 }
 MISHAPS = ["glued its own foot to the desk", "built something that immediately fell over",
            "got a twig stuck in its ear", "invented a thing that does nothing at all, beautifully",

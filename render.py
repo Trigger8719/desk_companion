@@ -793,7 +793,17 @@ class Renderer:
     def _decor(self, s, d):
         x, y = d["x"] * T, d["y"] * T
         k = d["kind"]
-        if k == "signpost":
+        if k == "art_easel":                       # its painting is drawn on it each frame (_art)
+            pygame.draw.line(s, (110, 78, 50), (x + 7, y + 31), (x + 13, y + 6), 2)
+            pygame.draw.line(s, (110, 78, 50), (x + 25, y + 31), (x + 19, y + 6), 2)
+            pygame.draw.line(s, (110, 78, 50), (x + 16, y + 20), (x + 20, y + 31), 2)
+            pygame.draw.rect(s, (110, 78, 50), (x + 4, y + 20, 24, 3))
+        elif k == "sculpture":                     # a plinth; the sculpture on it is drawn by _art
+            shadow(s, (x + 4, y + 26, 24, 6), 60)
+            pygame.draw.rect(s, OUTLINE, (x + 6, y + 17, 20, 13))
+            pygame.draw.rect(s, (205, 200, 190), (x + 7, y + 18, 18, 11))
+            pygame.draw.rect(s, (225, 220, 212), (x + 7, y + 18, 18, 3))
+        elif k == "signpost":
             pygame.draw.rect(s, (120, 85, 55), (x + 14, y + 12, 4, 20))
             pygame.draw.rect(s, (215, 180, 120), (x + 3, y + 4, 26, 13))
             pygame.draw.line(s, (120, 90, 60), (x + 7, y + 9), (x + 24, y + 9))
@@ -1405,7 +1415,7 @@ class Renderer:
         s.blit(surf, (20, 20))
         known = set(mind.s.get("recipes_known", []))
         ready = {r["name"] for r in crafting.discoverable(mind, life.world)}
-        columns = ((30, ["building", "fishing", "mining"]), (282, ["gathering", "alchemy"]),
+        columns = ((30, ["building", "fishing", "mining"]), (282, ["gathering", "alchemy", "art"]),
                    (534, ["cooking", "smithing"]))
         for x, trees in columns:
           y = 30
@@ -1475,9 +1485,26 @@ class Renderer:
         if not works.ideas(mind):
             line("none yet", col=(160, 150, 170))
         x, y = 410, 30
+        import art
+        pieces = [w for w in works.works(mind) if w["kind"] in art.KINDS and w.get("shapes")]
+        if pieces:                                       # its latest picture, large
+            p = next((w for w in pieces if w["status"] == "active"), pieces[-1])
+            cw, ch = art.CANVAS[p["kind"]]
+            r = pygame.Rect(x, y + 2, int(132 * cw / ch), 132)
+            pygame.draw.rect(s, (245, 240, 228) if p["kind"] == "sculpture" else OUTLINE, r.inflate(4, 4))
+            if p["kind"] == "sculpture":
+                pygame.draw.rect(s, (245, 240, 228), r)
+            art.draw_art(s, p["kind"], p["shapes"], r, art.shown(p))
+            tx, ty = r.right + 10, y + 2
+            for i, l in enumerate(self.wrap(f"'{p['title']}', {p['kind']} of {p.get('topic') or p['idea']}"
+                                            + (" (in progress)" if p["status"] == "active" else ""), self.small, 360 - r.width - 14)[:3]
+                                  + self.wrap(p.get("blurb") or p.get("premise") or "", self.small, 360 - r.width - 14)[:4]):
+                s.blit(self.small.render(l, True, (255, 220, 150) if i == 0 else (215, 205, 220)), (tx, ty))
+                ty += self.small.get_height() + 1
+            y = r.bottom + 10
         line("Finished", self.font, (255, 220, 150), width=360)
         done = [w for w in works.works(mind) if w["status"] == "done"][::-1]
-        for w in done[:9]:
+        for w in done[:9 if not pieces else 5]:
             line(f"{w['kind'] if w['kind'] != 'thread' else 'inquiry'} '{w['title']}' ({w.get('finished', '')[5:]})",
                  col=(220, 215, 225), width=360, most=1)
             if w.get("finding") or w.get("blurb"):
@@ -1512,6 +1539,31 @@ class Renderer:
                 y += self.font.get_height() + 2
         hint = self.small.render("tap to fold it up", True, (130, 110, 90))
         self.screen.blit(hint, (x0 + w - 16 - hint.get_width(), y0 + h - 22))
+
+    def _art(self, life):
+        """Its art where it lives: the painting on the easel (filling in as it works), the
+        sculptures on their plinths, and its latest two paintings on the house wall."""
+        import art
+        import works
+        w, mind = life.world, life.mind
+        def progress(d):
+            wk = works.get(mind, d.get("work")) if d.get("work") else None
+            return art.shown(wk) if wk and wk["status"] == "active" else None
+        for d in w.d["decor"]:
+            if d is self.dragging or not d.get("shapes"):
+                continue
+            x, y = d["x"] * T, d["y"] * T
+            if d["kind"] == "art_easel":
+                r = pygame.Rect(x + 3, y - 2, 26, 20)
+                pygame.draw.rect(self.screen, OUTLINE, r.inflate(2, 2))
+                art.draw_art(self.screen, "painting", d["shapes"], r, progress(d))
+            elif d["kind"] == "sculpture":
+                art.draw_art(self.screen, "sculpture", d["shapes"], pygame.Rect(x + 6, y - 12, 20, 30), progress(d))
+        hy = HOUSE[1] * T
+        for col, g in zip((7, 2), reversed(w.d.get("gallery", []))):
+            r = pygame.Rect(col * T + 6, hy + 8, 20, 15)
+            pygame.draw.rect(self.screen, (160, 110, 60), r.inflate(4, 4))
+            art.draw_art(self.screen, "painting", g["shapes"], r)
 
     def _things_panel(self, life):
         s, mind, w = self.screen, life.mind, life.world
@@ -1578,6 +1630,10 @@ class Renderer:
         y += 6
         line(f"Chest {len(w.chest)}/{w.chest_slots()}", self.font, (255, 220, 150))
         line(", ".join(f"{k} x{v}" for k, v in w.chest.items()) or "empty", width=340)
+        y += 6
+        import art
+        line("Art box", self.font, (255, 220, 150))
+        line(art.describe_box(w)[9:].rstrip("."), width=340)
         y += 6
         line("Built", self.font, (255, 220, 150))
         counts = {}
@@ -1668,6 +1724,7 @@ class Renderer:
             self._creature(life.body, life.mind)
             self._weather_and_light(w, life.clock, life)
             self._lantern_glow(life)
+            self._art(life)
         finally:
             self.screen = screen
         self.screen.blit(self.view, (0, 0), area)

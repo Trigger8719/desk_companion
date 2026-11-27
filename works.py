@@ -46,6 +46,7 @@ import re
 import time
 from datetime import datetime
 
+import art
 import config
 from mind import LOUNGE_TIME, clamp
 
@@ -55,14 +56,19 @@ KINDS = {   # key: the activity it counts as; parts: (fewest, most); words: per 
     "essay":  {"key": "write", "skill": "writing", "parts": (2, 3), "words": (120, 280), "unit": "part"},
     "letter": {"key": "write", "skill": "writing", "parts": (1, 1), "words": (50, 160), "unit": "letter"},
     "thread": {"key": "inquire", "skill": "research", "parts": (2, 4), "words": (120, 280), "unit": "source"},
+    "drawing":   {"key": "art", "skill": "art", "parts": (2, 3), "words": (0, 0), "unit": "drawing"},
+    "painting":  {"key": "art", "skill": "art", "parts": (3, 4), "words": (0, 0), "unit": "painting"},
+    "sculpture": {"key": "art", "skill": "art", "parts": (3, 4), "words": (0, 0), "unit": "sculpture"},
 }
-KEYS = {"write", "inquire"}
-APPEAL = {"write": 1.8, "inquire": 1.4}     # base pull of a session: writing is its main craft; inquiry's
+KEYS = {"write", "inquire", "art"}
+APPEAL = {"write": 1.6, "inquire": 1.4, "art": 1.8}     # base pull of a session: writing is its main craft; inquiry's
                                             # look-ups and notes come thick and fast, so it needs less pull
 ROLE = {"plan": "voice", "part": "voice", "finish": "voice", "notes": "quick", "writeup": "deep"}
-CALLS = set(ROLE)                 # stages that need the model; "lookup" and "post" don't
+CALLS = set(ROLE)                 # stages that need the model; "lookup", "post" and art's "layer" don't
+ART = set(art.KINDS)
 MAX_IDEAS = 14
-MAX_ACTIVE = {"write": 2, "letter": 1, "inquire": 1}   # pieces on the go at once (letters apart): a story and a poem, say
+MAX_ACTIVE = {"write": 2, "letter": 1, "inquire": 1, "art": 1}   # pieces on the go at once (letters apart): a story and a poem, say
+SCULPTURES_KEPT = 6              # sculptures in the garden at once
 SET_ASIDE_DAYS = 6                # untouched this many days: it puts the piece away unfinished
 IDLE_SESSIONS = 4                 # sessions without getting anywhere before it leaves it for today
 NEUTRAL = {"eat", "mailbox", "stash"}   # needs: count as neither busy nor lounging
@@ -149,6 +155,7 @@ def inclination(mind):
     write = 0.7 + 0.6 * mind.interest("writing") + 0.12 * mind.level("writing") + 0.3 * t["silliness"]
     return {"poem": write * (0.8 + 0.4 * t["happiness"]), "story": write * (0.7 + 0.5 * t["silliness"]),
             "essay": write * (0.5 + 0.5 * (1 - t["silliness"])), "letter": 0.4 + 0.4 * t["grumpiness"],
+            **_art_lean(mind, t),
             "thread": 0.2 + 0.3 * (mind.interest("research") + mind.interest("reading")) + 0.08 * mind.level("research")
             + 0.8 * t["curiosity"]}
 
@@ -162,6 +169,11 @@ WRITING_IDEAS = {
               "an essay on whether {s} matters"],
 }
 POOL_MIN = 2                      # ideas kept in hand for each kind of work (writing, inquiry)
+
+
+def _art_lean(mind, t):
+    a = 0.5 + 0.6 * mind.interest("art") + 0.1 * mind.level("art") + 0.3 * t["silliness"]
+    return {"drawing": a, "painting": a * (0.8 + 0.4 * t["happiness"]), "sculpture": a * (0.6 + 0.4 * (1 - t["silliness"]))}
 
 
 def top_up(mind, day):
@@ -191,7 +203,11 @@ def top_up(mind, day):
                 break
             kind = random.choices(kinds, weights=[lean[k] for k in kinds])[0]
             subj = random.choice(subjects)
-            if kind == "thread":
+            if kind in ART:
+                subs = art.subjects(mind)
+                subj = random.choice(subs)[0] if subs else subj
+                about = f"a {kind} of {subj}"
+            elif kind == "thread":
                 about = random.choice(wondered) if wondered and random.random() < 0.6 else \
                     random.choice([f"what is really going on with {subj}?", f"how does {subj} actually work?",
                                    f"where does {subj} come from?", f"is {subj} what everyone says it is?"])
@@ -207,10 +223,22 @@ def top_up(mind, day):
             add_idea(mind, kind, about, "musing", subj)
 
 
-def pick_idea(mind, free_slots):
-    """The idea it most fancies starting now, among the kinds it has room for."""
+def pick_idea(mind, free_slots, world=None):
+    """The idea it most fancies starting now, among the kinds it has room for. An art idea it
+    hasn't the things for becomes another kind of art it can make (no canvas: it draws it)."""
     lean = inclination(mind)
     pool = [i for i in ideas(mind) if slot(i["kind"]) in free_slots]
+    if world is not None:
+        ok = []
+        for i in pool:
+            if i["kind"] in ART and not art.can_make(world, i["kind"], mind):
+                alt = [k for k in art.KINDS if art.can_make(world, k, mind)]
+                if not alt:
+                    continue
+                i["kind"] = max(alt, key=lambda k: lean[k])
+                i["about"] = re.sub(r"^an? (drawing|painting|sculpture)", f"a {i['kind']}", i["about"])
+            ok.append(i)
+        pool = ok
     if not pool:
         return None
     def score(i):
@@ -232,7 +260,8 @@ def start(mind, idea, day):
         ideas(mind).remove(idea)
     kind = idea["kind"]
     stages = {"poem": ["plan", "part", "finish"], "story": ["plan"], "essay": ["plan"],
-              "letter": ["part", "post"], "thread": ["lookup", "notes"]}[kind]
+              "letter": ["part", "post"], "thread": ["lookup", "notes"],
+              "drawing": ["plan", "finish"], "painting": ["plan", "finish"], "sculpture": ["plan", "finish"]}[kind]
     w = {"id": f"w{int(time.time() * 1000) % 10 ** 10}{random.randint(0, 99)}", "kind": kind,
          "key": KINDS[kind]["key"], "title": idea["about"][:40], "idea": idea["about"], "topic": idea.get("topic"),
          "from": idea.get("from"), "status": "active", "stages": stages, "at": 0, "parts": [], "outline": [],
@@ -249,6 +278,10 @@ def stage(w):
 def label(w):
     st, kind, unit = stage(w), w["kind"], KINDS[w["kind"]]["unit"]
     n = sum(1 for s in w["stages"][:w["at"] + 1] if s == "part")
+    if kind in ART:
+        return {"plan": f"sketching out a {kind}", "finish": "standing back to look at it",
+                "layer": {"drawing": "drawing", "painting": "painting",
+                          "sculpture": f"shaping the {w.get('material') or 'clay'}"}[kind]}.get(st, f"working on a {kind}")
     return {"plan": f"planning a {kind}",
             "part": "writing a letter" + (f" to {w['to']}" if w.get("to") else "") if kind == "letter"
             else "drafting a poem" if kind == "poem" else f"writing {unit} {n}",
@@ -416,9 +449,15 @@ Respond with ONLY a JSON object:
   "thought": how you feel about it, one sentence"""
 
 
-def prompt(mind, w, persona, me):
+def prompt(mind, w, persona, me, world=None):
     """(role, system prompt, max_tokens) for the work's current stage."""
     st, kind = stage(w), w["kind"]
+    if kind in ART:
+        if st == "plan":
+            return "voice", art.plan_prompt(mind, world, w, persona, me), 1600
+        if st == "finish":
+            return "voice", art.finish_prompt(w, persona, me), 600
+        return None, None, 0
     unit = KINDS[kind]["unit"]
     lvl, note = skill_note(mind, w)
     n_words = words(mind, w)
@@ -453,10 +492,12 @@ def prompt(mind, w, persona, me):
     return None, None, 0
 
 
-def apply(mind, w, r, day):
+def apply(mind, w, r, day, world=None):
     """Take the model's answer for the current stage. Returns what to say about it, or None."""
     st, kind = stage(w), w["kind"]
     thought = _clean(r.get("thought"), 140)
+    if kind in ART:
+        return _apply_art(mind, w, r, day, world, st, thought)
     if st == "plan":
         w["title"] = _clean(r.get("title"), 50) or w["title"]
         w["topic"] = _clean(r.get("topic"), 30) or w["topic"]
@@ -539,8 +580,78 @@ def apply(mind, w, r, day):
     return None
 
 
+def _apply_art(mind, w, r, day, world, st, thought):
+    kind = w["kind"]
+    if st == "plan":
+        got = art.shapes(r.get("shapes"), kind, art.palette(world, kind))
+        if len(got) < 3:
+            return None
+        made_with = art.take_for(world, kind)
+        if not made_with:
+            return None                                # its last sheet went on something else
+        mind.s["daily"][f"art_{kind}"] = mind.s["daily"].get(f"art_{kind}", 0) + 1
+        w["shapes"], w["material"] = got, made_with
+        w["title"] = _clean(r.get("title"), 50) or w["title"]
+        w["topic"] = _clean(r.get("subject"), 40) or w["topic"]
+        w["premise"] = _clean(r.get("capture"), 200)
+        wish = _clean(r.get("wish"), 20).lower()
+        if wish in art.PAINTS:
+            mind.s["wish_colour"] = wish
+        n = art.layers(len(got), kind)
+        w["stages"] = w["stages"][:w["at"] + 1] + ["layer"] * n + w["stages"][w["at"] + 1:]
+        if kind != "drawing":
+            _place(world, w)
+        mind.event(f"started a {kind} of {w['topic'] or w['idea']}: '{w['title']}'"
+                   + (f" ({w['premise']})" if w["premise"] else ""), "plan")
+        advance(w, day)
+        return thought or f"A {kind} of {w['topic']}. Let's see."
+    if st == "finish":
+        w["title"] = _clean(r.get("title"), 50) or w["title"]
+        w["blurb"] = _clean(r.get("caption"), 160)
+        w["verdict"] = _clean(r.get("verdict"), 300)
+        out = art.wear_out(world, kind, w.get("shapes") or [])
+        for item in out:
+            mind.event(f"used up my last {item}")
+        nxt = r.get("next_idea")
+        if isinstance(nxt, dict):
+            add_idea(mind, nxt.get("kind", ""), nxt.get("about"), "finished", w.get("topic"))
+        if kind == "painting":
+            g = world.d.setdefault("gallery", [])
+            g.append({"title": w["title"], "shapes": w["shapes"], "day": day})
+            del g[:-2]                                 # the latest two hang in the house
+        for d in world.d["decor"]:
+            if d.get("work") == w["id"]:
+                d["done"] = True
+                d["title"] = w["title"][:40]
+        advance(w, day)
+        finished(mind, w)
+        return w["verdict"] or thought or f"Finished! '{w['title']}'."
+    return None
+
+
+def _place(world, w):
+    """A painting goes on its easel in the garden (it puts one up the first time); a sculpture
+    gets a plinth of its own (the oldest of SCULPTURES_KEPT goes to make room)."""
+    decor = world.d["decor"]
+    if w["kind"] == "painting":
+        easel = next((d for d in decor if d["kind"] == "art_easel"), None)
+        if not easel and world.place_decor("art_easel", w["title"]):
+            easel = decor[-1]
+        if easel:
+            easel.update(work=w["id"], shapes=w["shapes"], done=False, title=w["title"][:40])
+        return
+    old = [d for d in decor if d["kind"] == "sculpture"]
+    if len(old) >= SCULPTURES_KEPT:
+        decor.remove(old[0])
+        world._walk = None
+    if world.place_decor("sculpture", w["title"]):
+        decor[-1].update(work=w["id"], shapes=w["shapes"], done=False)
+
+
 def finished(mind, w):
-    mind.add_interest("writing" if w["key"] == "write" else "research", 0.06)
+    mind.add_interest({"write": "writing", "inquire": "research", "art": "art"}[w["key"]], 0.03)
+    done = mind.s.setdefault("works_done", {})
+    done[w["kind"]] = done.get(w["kind"], 0) + 1
     if w.get("topic"):
         mind.add_interest(w["topic"], 0.06)
     mind.practice(KINDS[w["kind"]]["skill"], 2)
@@ -556,7 +667,8 @@ def finished(mind, w):
 # ---------- on disk ----------
 def save(mind, w):
     """Write the piece as it stands to creations/ (writing/, letters/ or research/)."""
-    folder = config.CREATIONS_DIR / {"letter": "letters", "thread": "research"}.get(w["kind"], "writing")
+    folder = config.CREATIONS_DIR / {"letter": "letters", "thread": "research", "drawing": "art", "painting": "art",
+                                     "sculpture": "art"}.get(w["kind"], "writing")
     folder.mkdir(parents=True, exist_ok=True)
     if not w.get("file"):
         safe = re.sub(r"[^a-z0-9]+", "_", w["title"].lower())[:30].strip("_") or "untitled"
@@ -564,7 +676,13 @@ def save(mind, w):
         w["file"] = str((folder / name).relative_to(config.CREATIONS_DIR))
     head = f"{w['title']}\n({w['kind'] if w['kind'] != 'thread' else 'inquiry'} by {mind.s['name']}, " \
            f"begun {w['started']}" + (f", finished {w['finished']}" if w.get("finished") else ", unfinished") + ")\n\n"
-    if w["kind"] == "thread":
+    if w["kind"] in ART:
+        body = (f"Of: {w.get('topic') or w['idea']}\nTrying to capture: {w.get('premise', '')}\n"
+                + (f"\nLabel: {w['blurb']}\n" if w.get("blurb") else "")
+                + (f"What it thinks of it: {w['verdict']}\n" if w.get("verdict") else "")
+                + f"\n(the picture: {w['file'][:-4]}.png)\n")
+        art.save_png(config.CREATIONS_DIR / (w["file"][:-4] + ".png"), w)
+    elif w["kind"] == "thread":
         body = f"Question: {w['idea']}\n\nNotes:\n{notes_text(w)}\n"
         if w["parts"]:
             body += f"\n{w['parts'][-1].get('text', '')}\n"
@@ -580,6 +698,8 @@ def save(mind, w):
 
 
 def excerpt(w, lines=4):
+    if w["kind"] in ART:
+        return [x for x in (w.get("blurb") or w.get("premise"), w.get("verdict")) if x][:lines]
     for p in reversed(w["parts"]):
         if p.get("text"):
             return [l for l in p["text"].splitlines() if l.strip()][:lines]

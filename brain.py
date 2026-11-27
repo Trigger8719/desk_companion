@@ -376,7 +376,7 @@ class OfflineBrain:
         self._minute = {}                # role -> (minute, tokens so far, which calls)
         self.peak_calls = {}             # role -> when the busiest minute was, and what was in it
 
-    MARKS = ["WRITING: PLAN", "WRITING: PART", "WRITING: LETTER", "WRITING: FINISH", "INQUIRY: NOTES",
+    MARKS = ["ART: PLAN", "ART: FINISH", "WRITING: PLAN", "WRITING: PART", "WRITING: LETTER", "WRITING: FINISH", "INQUIRY: NOTES",
              "INQUIRY: WRITE-UP", "READING.", "A MOMENT TO REFLECT", "NIGHTLY", "WEEKEND DREAM", "EVOLVE",
              "WEEKEND IDENTITY REVIEW", "MAKE SOMETHING", "RESEARCH.", "A MESSAGE IN A BOTTLE", "NAME YOURSELF"]
 
@@ -481,6 +481,27 @@ class OfflineBrain:
 
     def _fake_work(self, system, t):
         """Canned answers for works.py's prompts, shaped like a real model's."""
+        if "ART: PLAN" in system:
+            colours = re.search(r"only use\s+these colours: ([^.]+)\.", system)
+            names = [c.strip() for c in colours.group(1).split(",")] if colours else ["grey"]
+            size = re.search(r"on a (\d+) x (\d+) canvas", system)
+            cw, ch = (int(size.group(1)), int(size.group(2))) if size else (32, 24)
+            shp = [{"shape": "rect", "x": 0, "y": ch * 0.6, "w": cw, "h": ch * 0.4, "colour": names[0]}]
+            for _ in range(random.randint(8, 20)):
+                c = random.choice(names)
+                kind = random.choice(["circle", "rect", "line", "triangle", "oval"])
+                x, y = random.uniform(2, cw - 4), random.uniform(2, ch - 4)
+                shp.append({"shape": kind, "x": x, "y": y, "r": random.uniform(1, 4), "w": random.uniform(2, 8),
+                            "h": random.uniform(2, 6), "x1": x, "y1": y, "x2": x + random.uniform(-6, 6),
+                            "y2": y + random.uniform(-6, 6), "width": 1, "colour": c,
+                            "points": [[x, y], [x + 3, y + 5], [x - 3, y + 5]]})
+            return {"subject": t, "capture": f"how {t} feels at dusk", "title": f"Study of {t}", "shapes": shp,
+                    "wish": random.choice([None, "green", "white", "orange"]), "thought": "Hmm. Yes."}
+        if "ART: FINISH" in system:
+            return {"title": f"{t}, again", "caption": f"{t}, as I see it", "verdict": random.choice(
+                ["It's a masterpiece. Obviously.", "The left side is a mistake. I'm keeping it.", "Hm. Needs more teal."]),
+                    "next_idea": {"kind": random.choice(["painting", "drawing", "sculpture", "poem"]),
+                                  "about": f"another go at {t}"} if random.random() < 0.4 else None}
         if "WRITING: PLAN" in system:
             n = int(re.search(r"\[(\d+) short lines", system).group(1)) if re.search(r"\[(\d+) short lines", system) else 3
             return {"title": f"The {t} affair", "topic": t, "premise": f"Something odd happens with {t}.",

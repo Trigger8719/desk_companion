@@ -119,6 +119,8 @@ class World:
     def __init__(self, data=None):
         self.d = data or self._generate()
         self._walk = None
+        import art
+        art.ensure_box(self)
 
     # ---------- creation ----------
     def _generate(self):
@@ -364,6 +366,9 @@ class World:
         return stack if len([k for k, v in store.items() if v > 0]) < slots else 0
 
     def room(self, item, where="pockets"):
+        import art
+        if art.is_supply(item) or item in art.ALIASES:
+            return max(0, 20 - art.box(self).get(item, 0))
         if where == "chest":
             return self._room(self.chest, self.chest_slots(), CHEST_STACK, item)
         return self._room(self.inventory, self.pocket_slots(), POCKET_STACK, item)
@@ -372,11 +377,27 @@ class World:
         return len(self.inventory) >= self.pocket_slots()
 
     def have(self, item):
-        """How many it owns, pockets and chest together."""
+        """How many it owns, pockets and chest together (art things: in its art box)."""
+        import art
+        if art.is_supply(item):
+            return art.box(self).get(item, 0)
         return self.inventory.get(item, 0) + self.chest.get(item, 0)
 
     def add_item(self, item, n=1, where="pockets"):
-        """Adds as many as fit. Returns how many were added."""
+        """Adds as many as fit. Returns how many were added. Art things (paper, paint...) go in
+        its art box, which never fills up its pockets or chest (see art.py)."""
+        import art
+        if item in art.ALIASES:                      # "paints", "a canvas"...: what it actually gets
+            what, each = art.ALIASES[item]
+            for it in (what if isinstance(what, tuple) else (what,)):
+                self.add_item(it, n * each)
+            return n
+        if art.is_supply(item):
+            b = art.box(self)
+            n = max(0, min(n, 20 - b.get(item, 0)))
+            if n:
+                b[item] = b.get(item, 0) + n
+            return n
         store = self.chest if where == "chest" else self.inventory
         n = min(n, self.room(item, where))
         if n > 0:
@@ -384,6 +405,15 @@ class World:
         return n
 
     def take_item(self, item, n=1, where="pockets"):
+        import art
+        if art.is_supply(item):
+            b = art.box(self)
+            if b.get(item, 0) >= n:
+                b[item] -= n
+                if not b[item]:
+                    del b[item]
+                return True
+            return False
         store = self.chest if where == "chest" else self.inventory
         if store.get(item, 0) >= n:
             store[item] -= n
@@ -403,6 +433,7 @@ class World:
         return n
 
     def describe(self, clock):
+        import art
         t = clock.now()
         crops = self.d["crops"].values()
         ripe = sum(1 for c in crops if self.ripe(c))
@@ -416,7 +447,8 @@ class World:
                 f"Things to forage nearby: {len(self.d['forage'])}. {areas.describe_places(self)}\n"
                 f"Pockets ({len(self.inventory)}/{self.pocket_slots()} slots): {inv}. "
                 f"Chest at home ({len(self.chest)}/{self.chest_slots()} slots): {chest}. "
-                f"Things you've built: {builds or 'nothing yet'}. {peddler.describe(self, clock)}")
+                f"Things you've built: {builds or 'nothing yet'}. {art.describe_box(self)} "
+                f"{peddler.describe(self, clock)}")
 
     def till(self, x, y):
         self.d["ground"][y][x] = "soil"
@@ -468,7 +500,9 @@ class World:
             return None
         x, y = spot
         self.d["decor"].append({"x": x, "y": y, "kind": kind, "title": title[:40]})
-        self.d["decor"] = self.d["decor"][-12:]
+        while len(self.d["decor"]) > 16:            # the oldest goes, but never its easel or sculptures
+            old = next((d for d in self.d["decor"] if d["kind"] not in ("art_easel", "sculpture")), self.d["decor"][0])
+            self.d["decor"].remove(old)
         self._walk = None
         return (x, y)
 

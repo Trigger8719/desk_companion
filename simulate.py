@@ -160,7 +160,7 @@ def _report_time_and_tokens(life, brain):
     print("  " + ", ".join(f"{k} {v / all_min:.0%}" for k, v in sorted(total.items(), key=lambda kv: -kv[1])
                            if v / all_min >= 0.005))
     from collections import Counter
-    done = Counter(w["kind"] for w in life.mind.s.get("works", []) if w["status"] == "done")
+    done = Counter(life.mind.s.get("works_done", {}))
     print(f"Works finished: {', '.join(f'{n} {k}' for k, n in done.items()) or 'none'}"
           f"   letters posted: {len(life.world.d.get('outbox', []))}")
     workdays = [d for d, u in brain.usage.items() if sum(u.values()) > 2000]

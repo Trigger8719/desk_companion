@@ -70,7 +70,7 @@ MOOD_KEYS = ["energy", "happiness", "grumpiness", "silliness", "curiosity"]
 QUIRKS = {
     "green_thumb":      ("adores tending crops",               {"farm": 1.7}),
     "hoarder":          ("collects every little thing",        {"forage": 1.9}),
-    "artist":           ("always making something",            {"create": 1.9}),
+    "artist":           ("always making something",            {"art": 1.9}),
     "homebody":         ("happiest at home",                   {"home": 1.8, "explore": 0.6}),
     "pond_philosopher": ("sits by the pond thinking big thoughts", {"pond": 2.2}),
     "chatterbox":       ("talks to Aaron a lot",               {"say": 2.0}),
@@ -97,7 +97,7 @@ QUIRKS = {
 # with substance, that it makes, grows, finds or learns from (and so can ask for things for):
 # not wandering about, lounging, napping or sitting by the pond, which every creature does
 # plenty of on a small farm. Those quirks still come at birth or from weekend dreams.
-HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "create": "artist",
+HABIT_QUIRKS = {"farm": "green_thumb", "forage": "hoarder", "art": "artist",
                 "read": "bookworm", "build": "tinkerer", "eat": "gourmand", "brew": "alchemist",
                 "fish": "angler", "cook": "chef", "mine": "prospector", "smith": "smith", "stargaze": "stargazer",
                 "write": "scribbler", "inquire": "scholar"}
@@ -165,7 +165,7 @@ SKILLS = ["farming", "foraging", "building", "art", "writing", "research", "alch
 # Filler (wandering about, lounging at home, sitting by the pond) doesn't build interests: every
 # creature does plenty of it on a small farm, and an interest in it only fed more of it.
 ACTIVITY_INTEREST = {"farm": "farming", "forage": "foraging", "gather": "foraging",
-                     "read": "reading", "create": "art", "build": "building", "plan": "building",
+                     "read": "reading", "art": "art", "build": "building", "plan": "building",
                      "dance": "dancing", "eat": "food", "tinker": "building", "brew": "alchemy",
                      "fish": "fishing", "cook": "cooking", "mine": "mining", "clear": "mining", "smith": "smithing",
                      "stargaze": "the stars", "write": "writing", "inquire": "research"}
@@ -175,7 +175,7 @@ INTEREST_BUDGET = 3.0        # interests compete: if they add up to more, all ar
 # A curious creature reads and forages, a playful one makes things and dances, a serious one
 # builds, a steady (incurious) one farms, a grumpy one sulks at home or by the pond.
 TEMPER_AFFINITY = {"read": ("curiosity", False), "forage": ("curiosity", False), "gather": ("silliness", True),
-                   "create": ("silliness", False), "dance": ("silliness", False),
+                   "art": ("silliness", False), "dance": ("silliness", False),
                    "build": ("silliness", True), "plan": ("silliness", True),
                    "farm": ("curiosity", True), "water": ("curiosity", True), "plant": ("curiosity", True),
                    "pond": ("grumpiness", False), "home": ("grumpiness", False),
@@ -322,7 +322,7 @@ class Mind:
                 w *= 0.15                               # had enough of that for now
             if self.familiar(activity) < 2:
                 w *= 1 + 0.8 * b
-        if self.s.get("passions") and activity in ("read", "create"):
+        if self.s.get("passions") and activity in ("read", "art", "write"):
             w *= 1.3                                    # it has things it wants to know and make
         return w
 

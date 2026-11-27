@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timedelta
 
 import config
+import art
 import crafting
 import discovery
 import feed
@@ -43,8 +44,8 @@ Since your last thought:
 {recent}
 
 Decide what's on your mind. Respond with ONLY a JSON object:
-  "focus": what you want to spend the next while doing: "farm", "explore", "create", "rest", "home", "play", "read",
-           "build", "fish" or "cook"
+  "focus": what you want to spend the next while doing: "farm", "explore", "create" (writing or art), "rest", "home",
+           "play", "read" (or finding things out), "build", "fish" or "cook"
            (the ones that suit you best: {suits})
   "read": a topic from your bookshelf you'd like to read about next, or null
   "thought": your private thought right now (one short sentence)
@@ -126,37 +127,6 @@ Respond with ONLY a JSON object:
   "opinion": {{"thing": a topic or idea from it, "feeling": "like" or "dislike", "strength": 0-1}} or null
   "mood_shift": e.g. {{"curiosity": 0.05}}"""
 
-CREATE_ART = """{persona}
-
-{self}
-
-MAKE SOMETHING. You've sat down to make a piece of art. Let your mood, interests and
-what's happened lately choose it: a poem, an ascii doodle (max 10 lines, max 30
-characters wide), a song, a micro story, or a description of a painting you made.
-Your art skill is level {skill}{skill_note}. HARD LIMIT: the content is at most {words} words.
-Respond with ONLY a JSON object:
-  "kind": "poem", "doodle", "song", "story" or "painting"
-  "topic": what it's about, 1-3 words
-  "title": its title
-  "content": the piece itself (at most {words} words)
-  "thought": how you feel about it, one sentence"""
-
-CREATE_RESEARCH = """{persona}
-
-{self}
-
-RESEARCH. You've sat down to work something out properly, the way a small creature
-scientist would: field notes, a theory, a little experiment, or a study comparing things.
-Work from what you've read and seen:
-{material}
-Your research skill is level {skill}{skill_note}. HARD LIMIT: the content is at most {words} words.
-Respond with ONLY a JSON object:
-  "kind": "field notes", "theory", "experiment" or "study"
-  "topic": what it's about, 1-3 words
-  "title": its title
-  "content": the work itself (at most {words} words)
-  "finding": the one conclusion you reached, one sentence
-  "thought": how you feel about it, one sentence"""
 FOCUSES = ("farm", "explore", "create", "rest", "home", "play", "read", "build", "fish", "cook")
 
 
@@ -379,9 +349,6 @@ class Life:
         if awake and not self.body.asleep_for_night and self.mind.s["name"]:
             if time.time() >= self.next_think:
                 self._think()
-            if self.body.wants_create:
-                self.body.wants_create = False
-                self._create()
             if self.body.wants_note:
                 self.body.wants_note = False
                 self._bottle_note()
@@ -394,9 +361,9 @@ class Life:
                 wid, self.body.wants_work = self.body.wants_work, None
                 self._work(wid)
         self.body.reads_left = self.mind.reads_per_day() - self.daily()["reads"]
-        self.body.creations_left = self.creation_allowance() - self.daily()["creations"]
         if awake and not self.body.asleep_for_night and self.mind.s["name"]:
             self._ask_for_project_parts()
+            self._ask_for_art()
 
         if time.time() - self.last_save > self.SAVE_EVERY:
             self.save()
@@ -464,6 +431,31 @@ class Life:
             if not crafting.gatherable(item):
                 self.request(item, n, f"It's for my {proj['name']}.")
                 break
+
+    def _ask_for_art(self):
+        """Short of paper, a pencil, canvas or paint for the art it wants to make: it asks Aaron
+        (once a day at most), saying what it's for. Ignored, it makes do (art.py)."""
+        d = self.daily()
+        if d.get("art_asked") or random.random() > 0.01:
+            return
+        import works
+        wanted = [i["kind"] for i in works.ideas(self.mind) if i["kind"] in art.KINDS]
+        wanted += [w["kind"] for w in works.active(self.mind) if w["kind"] in art.KINDS]
+        lean = works.inclination(self.mind)
+        kinds = sorted({k for k in wanted if k != "sculpture"} or {"drawing", "painting"}, key=lambda k: -lean[k])
+        if self.mind.interest("art") < 0.1 and not wanted:
+            return
+        want = art.shortfall(self.world, kinds, self.mind.s.get("wish_colour"))
+        if not want:
+            return
+        item, why = want
+        kind = "painting" if item == "canvas" or item.endswith(" paint") else "drawing"
+        subj = next((i["about"] for i in works.ideas(self.mind) if i["kind"] == kind), None)
+        reason = why + (f": {subj}" if subj else "")
+        if self.request(item, 1 if item != "paper" else 5, reason[:80]):
+            d["art_asked"] = 1
+            if item == f"{self.mind.s.get('wish_colour')} paint":
+                self.mind.s["wish_colour"] = None
 
     def _lapse_requests(self, today):
         for r in self.mind.open_requests():
@@ -629,11 +621,6 @@ class Life:
             self.notice("one thing at a time! (still answering)")
         self.body.emote_("?")
 
-    def creation_allowance(self):
-        m = self.mind
-        great = (m.mood["happiness"] > 0.65 and m.mood["energy"] > 0.35) or m.has("artist")
-        return min(config.MAX_CREATIONS_PER_DAY, 2 + (1 if great else 0))
-
     SAVE_EVERY = 30                  # seconds (the simulation saves less often)
 
     # ---------- moments of reflection: the AI reshapes its character ----------
@@ -737,7 +724,11 @@ class Life:
             return
         if st == "lookup":
             return self._look_up(w)
-        role, prompt, max_tokens = works.prompt(m, w, PERSONA, self._self(compact=st == "notes"))
+        if st == "layer":                               # putting the next part of the picture down
+            works.advance(w, day)
+            works.save(m, w)
+            return
+        role, prompt, max_tokens = works.prompt(m, w, PERSONA, self._self(compact=st == "notes"), self.world)
         if not role:
             return
         est = len(prompt) // 3 + max_tokens // 2
@@ -755,7 +746,7 @@ class Life:
             tokens[role] = tokens.get(role, 0) - est + int(r.get("_tokens") or est)
             if works.get(m, wid) is not w or works.stage(w) != st:
                 return
-            said = works.apply(m, w, r, self.today())
+            said = works.apply(m, w, r, self.today(), self.world)
             works.save(m, w)
             if said:
                 self.body.say(said, "think")
@@ -824,75 +815,6 @@ class Life:
         self.mind.nudge(happiness=0.08, grumpiness=-0.04)
         self.mind.event(f"Aaron read my letter '{letter['title']}'", "gift")
 
-    def _create(self):
-        m, d = self.mind, self.daily()
-        if d["creations"] >= self.creation_allowance():
-            self.body.say("Nah. Not feeling creative.", "think")
-            return
-        # art or research? depends on what it's into and what it has to work with
-        material = [f"- from '{r['title']}': {r['takeaway']}" for r in
-                    sorted(m.s["reading"].values(), key=lambda r: r.get("last", 0))[-4:] if r.get("takeaway")]
-        material += [f"- your earlier finding: {k}" for k in m.s["knowledge"][-3:]]
-        material += [f"- today: {e['text']}" for e in m.s["today"][-6:]]
-        art_w = 0.5 + m.interest("art") + 0.15 * m.level("art") + 0.4 * m.mood["happiness"]
-        res_w = (0.3 + m.interest("reading") + m.interest("research") + 0.15 * m.level("research")
-                 + 0.5 * m.mood["curiosity"]) if len(material) > 6 or m.s["reading"] else 0
-        research = random.random() < res_w / (art_w + res_w)
-        skill = "research" if research else "art"
-        # how much it puts into it: mood, skill and interest set the size
-        mood = max(0.0, (m.mood["happiness"] + m.mood["curiosity"] + m.mood["energy"]) / 3 - 0.4 * m.mood["grumpiness"])
-        words = int(max(25, min(220, 25 + 22 * m.level(skill) + 90 * mood + 60 * m.interest(skill if research else "art"))))
-        max_tokens = 450 + words * 3                     # room for the model's own thinking, plus the words
-        lvl = m.level(skill)
-        note = " (a beginner: keep it simple)" if lvl == 0 else " (getting good)" if lvl >= 3 else ""
-        if research:
-            prompt = CREATE_RESEARCH.format(persona=PERSONA, self=self._self(), material="\n".join(material),
-                                            skill=lvl, skill_note=note, words=words)
-        else:
-            prompt = CREATE_ART.format(persona=PERSONA, self=self._self(), skill=lvl, skill_note=note, words=words)
-        d["creations"] += 1
-
-        def work(brain):
-            return brain.think("voice", prompt, [{"role": "user", "content": "Make something."}],
-                               max_tokens=max_tokens)
-
-        def apply(r):
-            content = str(r.get("content") or "").rstrip()
-            if not content:
-                return
-            kind = str(r.get("kind") or ("study" if research else "thing"))[:14]
-            title = str(r.get("title") or "untitled")[:50]
-            topic = str(r.get("topic") or "").strip()[:30]
-            config.CREATIONS_DIR.mkdir(parents=True, exist_ok=True)
-            safe = "".join(ch if ch.isalnum() else "_" for ch in title.lower())[:30].strip("_") or "untitled"
-            folder = config.CREATIONS_DIR / ("research" if research else "")
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"{datetime.now():%Y%m%d_%H%M}_{kind.replace(' ', '_')}_{safe}.txt"
-            path.write_text(f"{title}\n({kind} by {m.s['name']}, {datetime.now():%d %b %Y}"
-                            f"{', on ' + topic if topic else ''})\n\n{content}\n"
-                            + (f"\nFinding: {r['finding']}\n" if research and r.get("finding") else ""),
-                            encoding="utf-8")
-            m.s["creations"] = (m.s["creations"] + [{"t": time.time(), "kind": kind, "title": title, "topic": topic,
-                                                     "file": str(path.relative_to(config.CREATIONS_DIR))}])[-100:]
-            m.practice(skill, 5)
-            m.add_interest("research" if research else "art", 0.05)
-            if topic:
-                m.add_interest(topic, 0.08)
-            if research and isinstance(r.get("finding"), str) and r["finding"].strip():
-                m.s["knowledge"] = (m.s["knowledge"] + [r["finding"].strip()[:200]])[-20:]
-            m.nudge(happiness=0.08)
-            m.event(f"made a {kind} called '{title}'" + (f" about {topic}" if topic else ""), "created")
-            self.latest_creation = (kind, title, content)
-            self.body.say(f"I made a {kind}! \"{title}\"", "say")
-            self.body.emote_("♪")
-
-        def fail(e):
-            d["creations"] -= 1
-            if not isinstance(e, OutOfBudget):
-                self.notice(f"brain hiccup: {e}")
-
-        self.submit(Job("create", work, apply, fail), "making something...")
-
     # ---------- things Aaron can do ----------
     def pat(self):
         m = self.mind
@@ -911,14 +833,17 @@ class Life:
             m.event("Aaron gave me a pat")
 
     GIFTS = ["shiny pebble", "strawberry seeds", "pumpkin seeds", "blueberry seeds", "a tiny hat",
-             "a marble", "string", "a ribbon", "sunflower seeds", "a seashell", "glass jar"]
+             "a marble", "string", "a ribbon", "sunflower seeds", "a seashell", "glass jar",
+             "paper", "canvas", "pencil", "green paint", "white paint", "orange paint", "purple paint"]
 
     def gift(self, item=None, qty=1):
         from world import MAX_MAILBOX
         if len(self.world.d["mailbox"]) >= MAX_MAILBOX:
             self.notice("The mailbox is full. Let it collect what's there first.")
             return False
-        item = item or random.choice(self.GIFTS)
+        if not item:
+            item = random.choice(self.GIFTS)
+            qty = 5 if item == "paper" else qty                # a pad, not a sheet
         self.world.d["mailbox"].append({"item": item, "qty": qty})
         if random.random() < 0.4:
             works.add_idea(self.mind, "letter", f"thank Aaron for the {item} (or have a word about it)", "gift")

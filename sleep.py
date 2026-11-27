@@ -362,7 +362,7 @@ def _pull_to_core(s):
 
 
 # What it does shapes who it becomes: the trait each pastime builds (or wears down).
-BECOMES = {"read": ("curiosity", 1), "forage": ("curiosity", 1), "create": ("silliness", 1),
+BECOMES = {"read": ("curiosity", 1), "forage": ("curiosity", 1), "art": ("silliness", 1),
            "dance": ("silliness", 1), "build": ("silliness", -1), "gather": ("silliness", -1),
            "farm": ("curiosity", -1), "tinker": ("silliness", -1), "brew": ("silliness", 1),
            "fish": ("curiosity", -1), "cook": ("grumpiness", -1), "mine": ("silliness", -1),
@@ -372,10 +372,10 @@ BECOME_RATE = 0.03           # the code's own drift; the AI does most of the ste
 # What a typical creature's pastime time looks like (measured with --simulate): only doing
 # something MORE than this changes who it is, so what every creature does doesn't push them
 # all the same way. Re-measure when activities are added.
-TYPICAL_PASTIMES = {"write": 0.53, "inquire": 0.27, "forage": 0.083, "play": 0.025, "build": 0.024, "read": 0.018,
-                    "create": 0.01, "tinker": 0.01, "dance": 0.009, "fish": 0.008, "cook": 0.007, "gather": 0.003,
-                    "mine": 0.002, "farm": 0.002, "brew": 0.002, "smith": 0.002, "stargaze": 0.002,
-                    "ride": 0.002}   # measured with --diversity, 8 x 4 weeks, once works (works.py) came in
+TYPICAL_PASTIMES = {"write": 0.565, "art": 0.155, "inquire": 0.086, "forage": 0.086, "play": 0.027, "build": 0.026,
+                    "read": 0.017, "fish": 0.011, "tinker": 0.009, "dance": 0.009, "cook": 0.005, "gather": 0.003,
+                    "farm": 0.002, "mine": 0.002, "brew": 0.002, "smith": 0.002, "stargaze": 0.002,
+                    "ride": 0.002}   # measured with --diversity, 8 x 4 weeks, with works and art (works.py, art.py)
 ADJECTIVE = {"curiosity": "curious", "silliness": "silly", "happiness": "happy", "grumpiness": "grumpy"}
 
 
@@ -492,7 +492,7 @@ def _habit_quirks(mind, day_iso, stats):
     recent = s["history"][-5:]
     changes = []
     tops, ratios = [], []
-    family = {"gather": "build", "plan": "build", "decorate": "create"}
+    family = {"gather": "build", "plan": "build", "decorate": "art", "make": "art"}
     typical = {}
     for k, v in TYPICAL_PASTIMES.items():
         typical[family.get(k, k)] = typical.get(family.get(k, k), 0) + v

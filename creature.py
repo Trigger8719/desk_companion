@@ -13,6 +13,7 @@ import time
 import config
 import crafting
 import areas
+import art
 import discovery
 import peddler
 import potions
@@ -79,12 +80,10 @@ class Creature:
         self.bubble = None          # (text, kind, until)  kind: say/think
         self.emote = None           # (symbol, until)
         self.asleep_for_night = False
-        self.wants_create = False   # set when it sits down to make something
         self.wants_read = None      # book id, set when it sits down with a book
         self.wants_note = False     # set when it fishes up a message in a bottle (life writes the note)
         self.wants_work = None      # a work's id, set when it sits down to a session on it (life.py, works.py)
         self.reads_left = 0         # set by life.py (daily research budget)
-        self.creations_left = 2     # set by life.py
         self.reading = None         # title of the book in its hands
         self.carrying = None        # something it's moving
         self.anim = 0.0
@@ -370,8 +369,6 @@ class Creature:
             add("tidy", min(0.45, 0.15 + 0.03 * len(things)), self._plan_tidy)    # rearranging: filler, not art
         add("explore", 0.6 + m["curiosity"] * 1.2, self._plan_explore)
         add("pond", 0.5 + m["grumpiness"] * 1.2 + (0.6 if m["happiness"] < 0.35 else 0), self._plan_pond)
-        if self.creations_left > 0:
-            add("create", 0.35 + m["happiness"] * 0.4 + m["curiosity"] * 0.3, self._plan_create)
         add("home", (0.4 + (0.8 if wet else 0) + m["grumpiness"] * 0.5) * (1 if here == "farm" or wet else 0.35),
             self._plan_home)                              # out in the woods, it doesn't trek home just to lounge
         if self.library and self.reads_left > 0 and self.library.books():
@@ -402,10 +399,23 @@ class Creature:
                     add(key, base * even(key), lambda wk=wk: self._plan_work(wk), key)
             works.top_up(mind, w.d.get("day") or "")
             for slot in works.free_slots(mind):                  # the best idea for each kind it has room for
-                idea = works.pick_idea(mind, {slot})
+                idea = works.pick_idea(mind, {slot}, w)
                 if idea:
                     key = works.KINDS[idea["kind"]]["key"]
-                    add(key, 0.6 * works.APPEAL[key] * even(key), lambda idea=idea: self._plan_work(None, idea), key)
+                    going = any(wk["key"] == key for wk in works.active(mind))   # a second piece of a kind waits its turn
+                    add(key, (0.6 if going else 1.0) * works.APPEAL[key] * even(key),
+                        lambda idea=idea: self._plan_work(None, idea), key)
+
+        # --- art supplies it can make itself (the art tree), and clay when the art box is empty ---
+        if any(i["kind"] in art.KINDS for i in works.ideas(mind)) or any(wk["key"] == "art" for wk in works.active(mind)):
+            for r in crafting.known(mind, "supply"):
+                if w.have(r["item"]) < 3 and all(w.have(k) >= v for k, v in r["materials"].items()):
+                    add("make", 0.9 + 0.6 * mind.interest("art"), lambda r=r: self._plan_supply(r), "art")
+                    break
+            if "art" in works.free_slots(mind) and not any(art.can_make(w, k) for k in art.KINDS) \
+                    and mind.s["daily"].get("art_sculpture", 0) < art.PER_DAY["sculpture"] \
+                    and not w.pockets_full():
+                add("gather", 0.6 + 0.6 * mind.interest("art"), lambda: self._plan_gather("clay"))
 
         # Best first; a plan that can't happen right now (no unchopped tree left today...)
         # falls through to the next, and only what it actually does counts towards its habits.
@@ -919,8 +929,22 @@ class Creature:
         st = works.stage(work) if work else ("lookup" if kind == "thread" else "part" if kind == "letter" else "plan")
         here = w.area_of(self.x, self.y)
         wet = w.weather in ("rain", "snow")
+        site = next((d for d in w.d["decor"] if work and d.get("work") == work["id"]), None)
         if st == "post":
             spot, where, secs, pose = SPOTS["mailbox"], "the mailbox", 4, "work"
+        elif kind in ("painting", "sculpture") and st in ("layer", "finish") and site:
+            spot = self._beside((site["x"], site["y"])) or INSIDE["desk"]
+            where = "its easel" if kind == "painting" else "its sculpture"
+            secs, pose = (random.uniform(180, 380), "work") if st == "layer" else (random.uniform(40, 80), "idle")
+        elif kind in art.KINDS and st == "finish":
+            spot, where, secs, pose = INSIDE["desk"], "its desk", random.uniform(40, 80), "sit"
+        elif kind == "drawing" and st == "layer" and not wet and random.random() < 0.4:
+            name, spot = random.choice([("the bench", SPOTS["bench"]), ("the pond", SPOTS["pond"])]
+                                       + [(n, p) for a_, ps in areas.SIT_SPOTS.items() if w.is_open(a_)
+                                          for n, p in ps.items()])
+            where, secs, pose = name, random.uniform(180, 360), "sit"
+        elif kind in art.KINDS:
+            spot, where, secs, pose = INSIDE["desk"], "its desk", random.uniform(150, 360), "work"
         elif st == "lookup":
             spot, where, secs, pose = INSIDE["read"], "the bookshelf", random.uniform(50, 100), "read"
         elif here in areas.SIT_SPOTS and w.is_open("woods") and not wet and random.random() < 0.6:
@@ -955,14 +979,20 @@ class Creature:
                 Step("do", secs=1, pose=pose, fn=start, label=label),
                 Step("do", secs=secs, pose=pose, fn=done, label=label)]
 
-    def _plan_create(self):
-        def start():
-            self.wants_create = True    # life.py notices and asks the voice model
-        at_desk = self.world.weather in ("rain", "snow") or random.random() < 0.4
-        spot, where = (INSIDE["desk"], "the desk") if at_desk else (SPOTS["bench"], "the bench")
-        return [Step("goto", spot, label=f"off to {where}"),
-                Step("do", secs=1, pose="sit", fn=start, label="making something"),
-                Step("wait", secs=25, pose="sit", label="making something")]
+    def _plan_supply(self, recipe):
+        """Making art things itself, from what it has found out how to make (the art tree)."""
+        w = self.world
+        def done():
+            if all(w.have(k) >= v for k, v in recipe["materials"].items()):
+                for k, v in recipe["materials"].items():
+                    for _ in range(v):
+                        w.take_item(k) or w.take_item(k, 1, "chest")
+                w.add_item(recipe["item"], recipe.get("amount", 1))
+                self.mind.practice("art", 2)
+                self.mind.event(f"made {recipe.get('amount', 1)} {recipe['item']} for my art box")
+                self.emote_("♪")
+        return [Step("goto", INSIDE["desk"], label=f"off to make {recipe['item']}"),
+                Step("do", secs=random.uniform(40, 80), pose="work", fn=done, label=f"making {recipe['item']}")]
 
     def pick_book(self):
         """Choose a book: unread ones, liked topics, its obsession and requests all pull."""
@@ -1474,7 +1504,7 @@ class Creature:
 FOCUS_MAP = {
     "farm": ("water", "harvest", "plant", "till", "farm"),
     "explore": ("explore", "forage", "mine", "clear"),
-    "create": ("create", "decorate", "write"),
+    "create": ("art", "decorate", "write"),
     "rest": ("rest", "pond", "home", "eat"),
     "home": ("home", "decorate", "read", "stash"),
     "build": ("build", "gather", "plan", "tinker", "smith"),
