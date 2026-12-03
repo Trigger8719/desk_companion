@@ -124,7 +124,10 @@ def main():
     from render import Renderer
 
     pygame.init()
-    flags = pygame.FULLSCREEN if (args.fullscreen or config.FULLSCREEN) else 0
+    # SCALED: draw at 800x480 and let SDL stretch that to fill whatever screen it's on
+    # (keeping its shape, so a 16:9 screen gets thin bars at the sides); taps and
+    # clicks are mapped back to 800x480, so nothing else needs to know the real size.
+    flags = (pygame.FULLSCREEN | pygame.SCALED) if (args.fullscreen or config.FULLSCREEN) else 0
     screen = pygame.display.set_mode((config.SCREEN_W, config.SCREEN_H), flags)
     pygame.display.set_caption("desk companion")
     if flags:
