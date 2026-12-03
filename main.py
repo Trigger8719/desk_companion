@@ -149,6 +149,9 @@ def main():
     while running:
         dt = clock_fps.tick(config.FPS) / 1000
         for ev in pygame.event.get():
+            if ev.type in (pygame.MOUSEBUTTONDOWN, pygame.KEYDOWN) or \
+                    (ev.type == pygame.MOUSEMOTION and ev.buttons[0]):
+                display.touched()                        # still looking: keep a peek lit
             if ev.type == pygame.QUIT:
                 running = False
             elif ev.type == pygame.KEYDOWN:

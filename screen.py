@@ -3,7 +3,8 @@
 Only in fullscreen (the Pi), and only where there's a way to do it: wlopm on Wayland
 (Raspberry Pi OS), else xset on X11. Both power the panel down without changing the
 screen layout, so the window is just as it was when it comes back. A tap on the dark
-screen lights it for PEEK seconds (that tap does nothing else).
+screen lights it (that tap does nothing else); it goes dark again PEEK seconds after
+the last touch.
 
 DESK_COMPANION_SCREEN_BLANK=0 keeps the screen on; DESK_COMPANION_SCREEN_OFF and
 DESK_COMPANION_SCREEN_ON give your own commands instead.
@@ -15,7 +16,7 @@ import shutil
 import subprocess
 import time
 
-PEEK = 120
+PEEK = 30                        # seconds after the last touch
 
 
 def _commands():
@@ -44,6 +45,11 @@ class Screen:
         """A tap on the dark screen: light it for a while."""
         self.peek_until = time.time() + PEEK
         self._set(True)
+
+    def touched(self):
+        """Any touch while peeking keeps the screen lit for another PEEK seconds."""
+        if time.time() < self.peek_until:
+            self.peek_until = time.time() + PEEK
 
     def update(self, awake):
         self._set(awake or time.time() < self.peek_until)
