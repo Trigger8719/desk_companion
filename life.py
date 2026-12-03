@@ -265,21 +265,9 @@ class Life:
         today = self.clock.now().date()
         if "nightly" in self.busy or "dream" in self.busy or "name" in self.busy:
             return  # wait for sleep/dream/naming to finish first
+        if self._weekend():
+            return  # it was off over the weekend: dream what it missed first
         last = s["last_awake_day"]
-        if last and last != today.isoformat():
-            gap = (today - datetime.fromisoformat(last).date()).days
-            if gap >= 2 and s.get("last_dream_before") != today.isoformat():
-                work, apply = sleep.dream_job(self.mind, today.isoformat())
-                def done(r):
-                    title, changes = apply(r)
-                    s["last_dream_before"] = today.isoformat()
-                    self.notice(f"Dreamt \"{title}\"" + (f" - {', '.join(changes)}" if changes else ""), 12)
-                    self.save()
-                def fail(e):
-                    s["last_dream_before"] = today.isoformat()   # don't retry forever
-                    self.notice(f"dream interrupted: {e}", 10)
-                self.submit(Job("dream", work, done, fail), "dreaming...")
-                return
         self.wake_pending = False
         news = self.world.new_day(today)
         if last != today.isoformat():
@@ -336,6 +324,68 @@ class Life:
                 self.results.put((job, None, e))
         threading.Thread(target=run, daemon=True).start()
 
+    DREAM_RETRY = 600            # seconds (of its clock) before trying a failed dream again
+    DREAM_TRIES = 3              # then that dream is skipped
+
+    def _weekend(self):
+        """Weekend dreams (sleep.py): one in each slot as the weekend goes by, then the
+        evolution after the last. If it was off, whatever it missed is dreamt now, one after
+        another, before it wakes. True while dreams are owed or in progress."""
+        s = self.mind.s
+        if self.always_awake or not s["name"] or not s["last_awake_day"]:
+            return False
+        if self.busy & {"nightly", "dream", "name"}:
+            return True
+        now = self.clock.now()
+        before = sleep.weekend_before(now.date())
+        b_iso = before.isoformat()
+        if s.get("last_dream_before") == b_iso or s["last_awake_day"] >= b_iso:
+            return False                      # done, or it's been awake since that weekend
+        wk = s.get("weekend")
+        if not wk or wk.get("before") != b_iso:
+            wk = s["weekend"] = {"before": b_iso, "dreams": [], "tries": 0, "retry_at": 0}
+        if now.timestamp() < wk["retry_at"]:
+            return True
+        slots = sleep.weekend_slots(before)
+        catching_up = now.date() >= before    # a workday: the weekend's over, dream the lot
+        due = slots if catching_up else [t for t in slots if t <= now]
+        done = len(wk["dreams"]) + wk.get("skipped", 0)
+
+        def failed(e, what):
+            wk["tries"] += 1
+            wk["retry_at"] = now.timestamp() + self.DREAM_RETRY
+            if wk["tries"] >= self.DREAM_TRIES:
+                wk["tries"], wk["retry_at"] = 0, 0
+                if what == "evolve":
+                    s["last_dream_before"] = b_iso         # don't retry forever
+                else:
+                    wk["skipped"] = wk.get("skipped", 0) + 1
+                self.notice(f"{what} interrupted: {e}", 10)
+
+        if done < len(due):
+            n, slot = done + 1, slots[done]
+            part = "morning" if slot.hour < 12 else "afternoon" if slot.hour < 18 else "evening"
+            work, apply = sleep.dream_job(self.mind, wk, n, len(slots), f"{slot:%A} {part}")
+
+            def dreamt(r):
+                wk["tries"] = 0
+                self.notice(f"Dreamt \"{apply(r)}\"", 10)
+                self.save()
+            self.submit(Job("dream", work, dreamt, lambda e: failed(e, "dream")),
+                        f"dreaming ({n} of {len(slots)})...")
+            return True
+        if done < len(slots):
+            return False                      # mid-weekend: the next dream isn't due yet
+        work, apply = sleep.evolve_job(self.mind, wk)
+
+        def evolved(r):
+            changes = apply(r)
+            s["last_dream_before"] = b_iso
+            self.notice("Woke from its dreams changed" + (f": {', '.join(changes)}" if changes else ""), 12)
+            self.save()
+        self.submit(Job("dream", work, evolved, lambda e: failed(e, "evolve")), "dreaming: changing...")
+        return True
+
     def _go_to_bed(self):
         self.body.go_to_bed()
         s = self.mind.s
@@ -371,6 +421,8 @@ class Life:
             self._wake_up()
         elif not awake and not self.body.asleep_for_night:
             self._go_to_bed()
+        elif not awake:
+            self._weekend()
 
         # 3. time passes for mind and body
         dt_min = dt * self.clock.speed / 60

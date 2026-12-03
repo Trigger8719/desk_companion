@@ -48,6 +48,11 @@ FULLSCREEN = os.environ.get("DESK_COMPANION_FULLSCREEN", "0") == "1"
 WAKE_HOUR = 9
 SLEEP_HOUR = 17
 WORK_DAYS = {0, 1, 2, 3, 4}             # Mon..Fri. Weekends are for dreaming.
+# Weekend dreams: one at each of these hours on each weekend day (3 a day = 6 a weekend),
+# on the deep model, then one evolution after the last. About 4k tokens a dream and ~12k for
+# the evolution: ~12k on Saturday, ~25k on Sunday, of the 170k a day the deep model may use.
+# If the Pi was off, the ones it missed are dreamt when it's next switched on.
+WEEKEND_DREAM_HOURS = (10, 15, 20)
 
 # --- Groq -------------------------------------------------------------------
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"

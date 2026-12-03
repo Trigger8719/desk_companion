@@ -469,6 +469,7 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
           + {"away": ", you away", "requests": ", you granting most requests",
              "attentive": ", you around a lot"}[you] + f".\nLife kept in {root}")
     seen_sleep, seen_dreams = life.mind.s["last_sleep_day"], len(life.mind.s["dreams"])
+    seen_evolved = life.mind.s.get("last_dream_before")
     last_hour, visit_day, began = None, None, real_clock()
     try:
         while pretend.t < end:
@@ -526,7 +527,10 @@ def run(days=7, from_save=False, you="away", seed=None, sim_dir=None, summary_pa
                 _dull[day] = dict(st["dull"])
             if len(s["dreams"]) > seen_dreams:
                 seen_dreams = len(s["dreams"])
-                print(f"\n  ~ weekend dream: {s['dreams'][-1].get('title')}   quirks now: {', '.join(s['quirks'])}")
+                print(f"\n  ~ {datetime.fromtimestamp(pretend.t):%a %H:%M} dream: {s['dreams'][-1].get('title')}")
+            if s.get("last_dream_before") != seen_evolved:
+                seen_evolved = s.get("last_dream_before")
+                print(f"\n  ~ {datetime.fromtimestamp(pretend.t):%a %H:%M} evolved   quirks now: {', '.join(s['quirks'])}")
             if s["last_sleep_day"] != seen_sleep and s["last_sleep_day"]:
                 seen_sleep = s["last_sleep_day"]
                 _temper.append((seen_sleep, {k: s["temperament"][k] for k in TRAITS}))

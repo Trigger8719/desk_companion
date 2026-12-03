@@ -22,7 +22,7 @@ keep the same folder layout under the Pi user's home, or set `GROQ_KEY_FILE`.
 
 | | |
 |---|---|
-| `--fullscreen` | for the Pi screen (hides the cursor) |
+| `--fullscreen` | for the Pi screen (hides the cursor, fills the screen, goes dark while it sleeps) |
 | `--awake` | ignore the 9–5 schedule (testing in evenings/weekends) |
 | `--offline` | fake brain, no API calls, no budget used |
 | `--speed 60` | fast-forward time (1 min = 1 hour); pair with `--offline` |
@@ -41,8 +41,8 @@ interests and belongings, its discoveries, its works, then its views · Ctrl+Q q
 ## Its day
 
 - **9:00 Mon–Fri** it wakes. Crops grow overnight if they were watered (rain waters them).
-  New weather, new things to forage. On Mondays (or after any gap of 2+ days) it first
-  **dreams**.
+  New weather, new things to forage. If the Pi was off over the weekend, it first
+  dreams the dreams it missed.
 - **During the day** its body runs on instinct at 20 fps: watering, harvesting, planting
   the crops it likes, digging plots, foraging, sitting by the pond, napping, dancing,
   putting its creations out in the garden, checking the mailbox. Every few minutes the AI
@@ -54,10 +54,15 @@ interests and belongings, its discoveries, its works, then its views · Ctrl+Q q
 - **17:00** it goes to bed and **sleeps**: the day's events are condensed into a diary
   entry, a few lifelong memories, a temperament nudge, maybe a new trait, and a wish for
   tomorrow. If the Pi was off at 17:00, it catches up next time it starts.
-- **Weekend dream**: a dream built from its memories (saved in `creations/dreams/`),
-  then an **evolution**: it can gain or lose a *quirk* (these change behaviour: e.g.
-  `green_thumb` farms more, `bookworm` reads, `artist` creates, `recluse` talks less),
-  shift temperament more deeply, compact its whole memory, and greet you about it.
+- **Weekend dreams**: it sleeps all weekend and dreams at 10:00, 15:00 and 20:00 on
+  Saturday and Sunday (`WEEKEND_DREAM_HOURS` in `config.py`), each dream built from its
+  memories and the dreams before it (saved in `creations/dreams/`). After Sunday's last
+  comes an **evolution** from all of them: it can gain or lose a *quirk* (these change
+  behaviour: e.g. `green_thumb` farms more, `bookworm` reads, `artist` creates, `recluse`
+  talks less), shift temperament more deeply, compact its whole memory, and greet you about
+  it on Monday. Weekends have a whole day's allowance each and nothing else to spend it on,
+  so this costs the week nothing. If the Pi was off, whatever it missed is dreamt when it's
+  switched on (on a Monday that comes out of Monday's allowance: about 35k deep tokens).
 
 ## Growing up
 
@@ -152,7 +157,7 @@ works out what it is in words:
 - **Each night** (part of the sleep call, so only a few extra tokens): a short paragraph
   on how it thinks it should look now, or how it feels it has changed. These go in its
   diary and build up through the week.
-- **Each weekend** (after the dream, when there are more tokens to spare, one extra deep
+- **Each weekend** (after the evolution, when there are more tokens to spare, one extra deep
   call): it reads the week's notes and writes a full description of how it imagines
   itself, plus what it thinks it is. Saved in `creations/identity/` with the notes it
   came from. Next week's notes build on it.
@@ -455,7 +460,8 @@ fake replies the same way.
 | `life.py` | schedule, AI jobs (on a background thread), chat, gifts |
 | `creature.py` | the body: local activity choice, pathfinding, actions |
 | `mind.py` | mood, temperament, quirks, likes, memories |
-| `sleep.py` | nightly consolidation, weekend dream + evolution + identity review |
+| `sleep.py` | nightly consolidation, weekend dreams + evolution + identity review |
+| `screen.py` | the display: dark while it sleeps, a tap lights it for a peek |
 | `identity.py` | how it imagines itself: nightly notes, weekend descriptions |
 | `appearance.py` + `appearance.json` | how it's drawn (yours to sculpt by hand) |
 | `world.py` | map, house layout, crops, forage, weather, seasons, clock |
@@ -542,5 +548,6 @@ Type=Application
 Name=Desk Companion
 Exec=/home/pi/desk_companion/run_pi.sh
 ```
-(adjust the path). It can be left running all the time: outside 9–5 it simply sleeps in
-its house with the window lit.
+(adjust the path). It can be left running all the time: outside 9–5 it sleeps in its house
+and the screen goes dark (`wlopm` on Raspberry Pi OS, `xset` on X11; see `screen.py`). Tap the
+dark screen to look in on it for two minutes. `DESK_COMPANION_SCREEN_BLANK=0` keeps it lit.

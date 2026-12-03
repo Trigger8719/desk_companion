@@ -4,7 +4,8 @@
     python3 main.py --awake         ignore the schedule (stay up, for testing evenings/weekends)
     python3 main.py --offline       fake brain, no API calls
     python3 main.py --speed 60      fast-forward time (1 real minute = 1 hour); best with --offline
-    python3 main.py --fullscreen    for the Pi's 7" screen (or DESK_COMPANION_FULLSCREEN=1)
+    python3 main.py --fullscreen    for the Pi's screen (or DESK_COMPANION_FULLSCREEN=1); it goes dark
+                                    while the creature sleeps (see screen.py)
     python3 main.py --models        show which Groq models your key has and how they're used
     python3 main.py --feed          fetch today's new books from Wikipedia now (see feed.py)
     python3 main.py --budget        what each model spent today, by job (see pacer.py)
@@ -122,6 +123,7 @@ def main():
         sys.exit(1)
     from life import Life
     from render import Renderer
+    from screen import Screen
 
     pygame.init()
     # SCALED: draw at 800x480 and let SDL stretch that to fill whatever screen it's on
@@ -136,6 +138,7 @@ def main():
 
     life = Life(brain, Clock(speed=args.speed), always_awake=args.awake)
     view = Renderer(screen)
+    display = Screen(enabled=bool(flags))          # dark while it sleeps (screen.py)
     pygame.key.set_repeat(400, 40)
 
     running, frame = True, 0
@@ -174,6 +177,8 @@ def main():
                     view.gift_menu, view.gift_pick = not view.gift_menu, None
                 elif ev.key == pygame.K_F11:
                     pygame.display.toggle_fullscreen()
+            elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and display.dark:
+                display.peek()                                    # a tap on the dark screen only lights it
             elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:   # also touch taps
                 pos = ev.pos
                 b = view.buttons
@@ -240,6 +245,7 @@ def main():
                     else:
                         life.notice("It can't go there.", 3)
         life.update(dt)
+        display.update(life.awake_time())
         view.draw(life)
         pygame.display.flip()
         frame += 1
@@ -247,6 +253,7 @@ def main():
             running = False
 
     life.save()
+    display.restore()
     pygame.quit()
 
 

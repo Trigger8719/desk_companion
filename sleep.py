@@ -5,16 +5,18 @@
   temperament nudge, maybe a new trait, a rewritten self-story and a wish.
   The same call asks it how it now thinks it should look, or how it feels it has
   changed: a short note (see identity.py).
-* After a weekend (or any gap of 2+ days): WEEKEND DREAM (three deep calls).
-  First it dreams from its memories and personality, then it EVOLVES from the
-  dream: quirks can be gained or lost (these change its behaviour), a bigger
-  temperament shift, its whole memory is compacted, and it greets you about it.
-  Last, the WEEKEND IDENTITY REVIEW turns the week's nightly notes into a full
-  description of what it imagines itself to be, saved in creations/identity/.
+* Over the weekend: WEEKEND DREAMs, one at each of config.WEEKEND_DREAM_HOURS on
+  each weekend day (one deep call each), every one aware of the dreams before it.
+  After the last, it EVOLVES from them all (one deep call): quirks can be gained
+  or lost (these change its behaviour), a bigger temperament shift, its whole
+  memory is compacted, and it greets you about it on Monday. Then the WEEKEND
+  IDENTITY REVIEW turns the week's nightly notes into a full description of what
+  it imagines itself to be, saved in creations/identity/. If the Pi was off, the
+  dreams it missed are dreamt when it's next switched on (life.py, _weekend).
 """
 
 import json
-from datetime import datetime
+from datetime import datetime, time as dtime, timedelta
 
 import config
 import identity
@@ -72,24 +74,28 @@ Respond with ONLY a JSON object:
 
 DREAM = """WEEKEND DREAM. It is the weekend and you, a small farm creature, are in a long deep sleep.
 You dream for days. Dreams remix your memories, likes, fears and obsessions into something
-strange and meaningful.
+strange and meaningful. This is dream {n} of {total} this weekend ({when}).
 
 {self}
 
 Your diary from recent days:
 {diaries}
 
+Earlier this weekend you dreamt:
+{earlier}
+Make this one new: it can echo or carry on from those, but don't retell them.
+
 Respond with ONLY a JSON object:
   "title": the dream's title
   "dream": the dream itself, vivid and odd, 80-180 words, first person, past tense
   "feeling": one word for how the dream left you"""
 
-EVOLVE = """EVOLVE. You have woken from a long weekend dream and are changed by it.
+EVOLVE = """EVOLVE. You have woken from a long weekend of dreams and are changed by them.
 
 {self}
 
-The dream ("{title}", it left you feeling {feeling}):
-{dream}
+This weekend's dreams:
+{dreams}
 
 Quirks you could gain (each changes how you behave): {menu}
 Your current quirks: {quirks} (max {maxq})
@@ -105,14 +111,14 @@ Respond with ONLY a JSON object:
   "new_obsession": something you're now fixated on, or null
   "temperament_nudge": a deeper shift in who you are, values -0.15 to 0.15, keys from {keys}
   "core_memories": your long-term memories rewritten and condensed into at most {maxm}
-                   short sentences (merge similar ones, keep what defines you, add the dream
+                   short sentences (merge similar ones, keep what defines you, add a dream
                    if it mattered)
   "self_story": who you are now, 2-4 sentences in first person
   "monday_greeting": what you say to Aaron when he arrives on Monday (1-2 sentences)
   "manner": if you've truly become a different sort of character, one of {manners};
             otherwise null (you're {manner} now)"""
 
-REVIEW = """WEEKEND IDENTITY REVIEW. The dream is over, and there is time to think properly.
+REVIEW = """WEEKEND IDENTITY REVIEW. The dreams are over, and there is time to think properly.
 Nobody chose your species or your shape: you're allowed to be something that doesn't exist,
 to change your mind, or to stay uncertain.
 
@@ -123,8 +129,9 @@ How you imagined yourself last weekend: {description}
 Each night this week you wrote how you thought you should look, or how you'd changed:
 {notes}
 
-This weekend's dream ("{title}"): {dream}
-What the dream changed: {changes}. Who you are now: {story}
+This weekend's dreams:
+{dreams}
+What the dreams changed: {changes}. Who you are now: {story}
 
 Respond with ONLY a JSON object:
   "review": 2-3 sentences, first person: how your sense of your body moved this week, and where it's going
@@ -215,9 +222,70 @@ def nightly_job(mind, day_iso):
     return work, apply
 
 
-def dream_job(mind, day_iso):
+def weekend_before(d):
+    """The workday a weekend leads into, as a date. On a weekend day: the next workday. On a
+    workday: the first workday after the most recent weekend (this week's Monday)."""
+    if d.weekday() not in config.WORK_DAYS:
+        for _ in range(7):
+            if d.weekday() in config.WORK_DAYS:
+                break
+            d += timedelta(days=1)
+        return d
+    for _ in range(7):
+        if (d - timedelta(days=1)).weekday() in config.WORK_DAYS:
+            d -= timedelta(days=1)
+        else:
+            break
+    return d
+
+
+def weekend_slots(before):
+    """When the weekend leading into `before` dreams: each configured hour of each weekend day."""
+    days, d = [], before - timedelta(days=1)
+    for _ in range(7):
+        if d.weekday() in config.WORK_DAYS:
+            break
+        days.insert(0, d)
+        d -= timedelta(days=1)
+    return [datetime.combine(day, dtime(h)) for day in days for h in sorted(config.WEEKEND_DREAM_HOURS)]
+
+
+def _weekend_dreams(wk, cut=None):
+    return "\n".join(f"- \"{d['title']}\" (left me feeling {d['feeling']}): {d['dream'][:cut] if cut else d['dream']}"
+                     for d in wk["dreams"]) or "(no dreams this time)"
+
+
+def dream_job(mind, wk, n, total, when):
+    """One of the weekend's dreams. `wk` is mind.s["weekend"]; `when` says e.g. 'Saturday morning'."""
     s = mind.s
     diaries = "\n".join(f"{d['day']}: {d['text']}" for d in s["diary"][-5:]) or "(no diary yet)"
+    import views
+    me = mind.describe(views.line(mind, n=5), include_today=0)
+    earlier = _weekend_dreams(wk, cut=300) if wk["dreams"] else "(nothing yet: this is the first)"
+    prompt = DREAM.format(self=me, diaries=diaries, earlier=earlier, n=n, total=total, when=when)
+
+    def work(brain):
+        return brain.think("deep", prompt, [{"role": "user", "content": "Dream."}])
+
+    def apply(dream):
+        title = str(dream.get("title") or "A dream")[:80]
+        text = str(dream.get("dream") or "").strip()
+        feeling = str(dream.get("feeling") or "strange")[:30]
+        _save_text("dreams", f"{wk['before']}-{n}.txt",
+                   f"{title}\n({s['name']}, dream {n} of {total}, {when}, before {wk['before']})\n\n{text}\n\n"
+                   f"It left me feeling {feeling}.\n")
+        wk["dreams"].append({"title": title, "dream": text[:900], "feeling": feeling})
+        s["dreams"] = (s["dreams"] + [{"day": wk["before"], "title": title}])[-40:]
+        mind.journal("dreamt", f"{title} ({feeling})")
+        return title
+
+    return work, apply
+
+
+def evolve_job(mind, wk):
+    """After the weekend's last dream: it evolves from all of them, then reviews what it's becoming."""
+    s = mind.s
+    day_iso = wk["before"]
     core = "\n".join(f"- {m['text']}" for m in s["core_memories"]) or "(none yet)"
     import views
     me = mind.describe(views.line(mind, n=5), include_today=0)
@@ -225,33 +293,25 @@ def dream_job(mind, day_iso):
     menu = "; ".join(f"{q} ({desc})" for q, (desc, _) in QUIRKS.items() if q not in s["quirks"])
     form = identity.form(s)
     notes = identity.week_notes(form)
+    dreams = _weekend_dreams(wk, cut=500)
 
     def work(brain):
-        dream = brain.think("deep", DREAM.format(self=me, diaries=diaries),
-                            [{"role": "user", "content": "Dream."}])
         evolve = brain.think("deep", EVOLVE.format(
-            self=me, title=dream.get("title", "untitled"), feeling=dream.get("feeling", "strange"),
-            dream=dream.get("dream", ""), menu=menu, quirks=", ".join(s["quirks"]) or "none",
+            self=me, dreams=dreams, menu=menu, quirks=", ".join(s["quirks"]) or "none",
             maxq=MAX_QUIRKS, core=core, keys=keys, maxm=config.MAX_CORE_MEMORIES - 6,
             manners=", ".join(MANNERS), manner=mind.manner()),
             [{"role": "user", "content": "Wake up changed."}])
-        try:     # the review is a bonus: losing it shouldn't lose the dream
+        try:     # the review is a bonus: losing it shouldn't lose the evolution
             review = brain.think("deep", REVIEW.format(
-                self=me, description=form["description"], notes=notes, title=dream.get("title", "untitled"),
-                dream=str(dream.get("dream", ""))[:900], story=evolve.get("self_story") or s["self_story"],
-                changes=_evolve_summary(evolve)),
+                self=me, description=form["description"], notes=notes, dreams=_weekend_dreams(wk, cut=250),
+                story=evolve.get("self_story") or s["self_story"], changes=_evolve_summary(evolve)),
                 [{"role": "user", "content": "Look back over the week and decide what you're becoming."}])
         except Exception as e:      # noqa: BLE001 (budget, network, bad JSON)
             review = {"_error": str(e)}
-        return {"dream": dream, "evolve": evolve, "review": review}
+        return {"evolve": evolve, "review": review}
 
     def apply(r):
-        dream, ev = r["dream"], r["evolve"]
-        title = str(dream.get("title") or "A dream")[:80]
-        text = str(dream.get("dream") or "").strip()
-        _save_text("dreams", f"{day_iso}.txt", f"{title}\n({s['name']}, dreamt before {day_iso})\n\n{text}\n\n"
-                   f"It left me feeling {dream.get('feeling', 'strange')}.\n")
-        s["dreams"] = (s["dreams"] + [{"day": day_iso, "title": title}])[-20:]
+        ev = r["evolve"]
         changes = []
         add, rem = ev.get("add_quirk"), ev.get("remove_quirk")
         if rem in s["quirks"]:
@@ -277,8 +337,8 @@ def dream_job(mind, day_iso):
             s["self_story"] = ev["self_story"].strip()[:600]
         s["greeting"] = str(ev.get("monday_greeting") or "").strip()[:200] or None
         changes += _apply_review(mind, r.get("review") or {}, day_iso)
-        mind.journal("dreamt", f"{title} -> {', '.join(changes) or 'subtle changes'}")
-        return title, changes
+        mind.journal("evolved", f"after {len(wk['dreams'])} dreams -> {', '.join(changes) or 'subtle changes'}")
+        return changes
 
     return work, apply
 
