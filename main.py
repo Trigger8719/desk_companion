@@ -139,6 +139,10 @@ def main():
     life = Life(brain, Clock(speed=args.speed), always_awake=args.awake)
     view = Renderer(screen)
     display = Screen(enabled=bool(flags))          # dark while it sleeps (screen.py)
+    import gallery
+    port = gallery.start(lambda: life.mind.s.get("name"))
+    if port:
+        print(f"Gallery of its creations: http://<this machine's address>:{port}  (gallery.py)")
     pygame.key.set_repeat(400, 40)
 
     running, frame = True, 0

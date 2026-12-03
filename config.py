@@ -43,6 +43,8 @@ MAP_W, MAP_H = 25, 14                    # one screen (one area): 25*32 = 800 wi
 WORLD_W, WORLD_H = MAP_W * 3, MAP_H * 2  # the whole world: 3x2 areas (see areas.py)
 FPS = 20                                 # gentle on a Pi
 FULLSCREEN = os.environ.get("DESK_COMPANION_FULLSCREEN", "0") == "1"
+# The gallery web page of its creations (gallery.py): http://<this machine>:8080. 0 = off.
+GALLERY_PORT = int(os.environ.get("DESK_COMPANION_GALLERY_PORT", "8080") or 0)
 
 # --- Working day ------------------------------------------------------------
 WAKE_HOUR = 9

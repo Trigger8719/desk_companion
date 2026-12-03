@@ -462,6 +462,7 @@ fake replies the same way.
 | `mind.py` | mood, temperament, quirks, likes, memories |
 | `sleep.py` | nightly consolidation, weekend dreams + evolution + identity review |
 | `screen.py` | the display: dark while it sleeps, a tap lights it for a peek |
+| `gallery.py` | a web page of everything it has made, at http://<the Pi>:8080 |
 | `identity.py` | how it imagines itself: nightly notes, weekend descriptions |
 | `appearance.py` + `appearance.json` | how it's drawn (yours to sculpt by hand) |
 | `world.py` | map, house layout, crops, forage, weather, seasons, clock |
@@ -551,3 +552,7 @@ Exec=/home/pi/desk_companion/run_pi.sh
 (adjust the path). It can be left running all the time: outside 9–5 it sleeps in its house
 and the screen goes dark (`wlopm` on Raspberry Pi OS, `xset` on X11; see `screen.py`). Tap the
 dark screen to look in on it for two minutes. `DESK_COMPANION_SCREEN_BLANK=0` keeps it lit.
+
+**Its gallery:** while it runs, open `http://<the Pi's address>:8080` in a browser on your
+home network (PC or phone) to see its art, writing, dreams, diary and the rest, newest first.
+`DESK_COMPANION_GALLERY_PORT` changes the port; `0` turns it off.

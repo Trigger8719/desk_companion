@@ -15,3 +15,6 @@ library/wikipedia/
 
 # archived creatures (see main.py --reset)
 archive/
+
+# copies of what the creature on the Pi made (fetched to look at here)
+creations_from_pi/
